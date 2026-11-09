@@ -442,13 +442,6 @@ async function seedInitialLoans() {
   try {
     const pool = getPool();
 
-    // Reset any previously seeded installments to pending (0 paid amount) so loans start with 0 paid and full remaining
-    await pool.request().query(`
-      UPDATE loan_installments 
-      SET status = 'pending', paid_amount = 0, paid_date = NULL, payment_method = NULL, bank_id = NULL
-      WHERE status = 'paid' AND transaction_id IS NULL;
-    `);
-
     const countRes = await pool.request().query('SELECT COUNT(*) AS total FROM loans');
     if (countRes.recordset[0].total > 0) return;
 
