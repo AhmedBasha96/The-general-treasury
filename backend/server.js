@@ -302,13 +302,19 @@ app.get('/api/analytics/dashboard', async (req, res) => {
     // 2. Expenses Distribution by Category (Current Month)
     const expensesCatRes = await pool.request().query(`
       SELECT 
-        ISNULL(withdrawal_sub_type, N'أخرى') AS sub_type,
+        CASE 
+          WHEN type = 'company_transfer' AND withdrawal_sub_type IS NULL THEN 'company_transfer'
+          ELSE ISNULL(withdrawal_sub_type, 'other')
+        END AS sub_type,
         ISNULL(SUM(amount), 0) AS total_amount
       FROM transactions
       WHERE type IN ('withdrawal', 'company_transfer')
         AND (status IN ('approved', 'disbursed') OR status IS NULL)
         AND date >= DATEADD(month, DATEDIFF(month, 0, GETDATE()), 0)
-      GROUP BY ISNULL(withdrawal_sub_type, N'أخرى')
+      GROUP BY CASE 
+        WHEN type = 'company_transfer' AND withdrawal_sub_type IS NULL THEN 'company_transfer'
+        ELSE ISNULL(withdrawal_sub_type, 'other')
+      END
       ORDER BY total_amount DESC
     `);
 
@@ -325,16 +331,23 @@ app.get('/api/analytics/dashboard', async (req, res) => {
       ORDER BY total_deposited DESC
     `);
 
-    // 4. Top Car Expense (Current Month)
+    // 4. Top Car Expense (Current Month - aggregated separately to avoid Cartesian product)
     const topCarRes = await pool.request().query(`
       SELECT TOP 1 
         c.plate_number, c.driver_name,
-        SUM(ISNULL(fl.total_cost, 0) + ISNULL(ml.cost, 0)) AS total_expense
+        (ISNULL(f.fuel_total, 0) + ISNULL(m.maint_total, 0)) AS total_expense
       FROM cars c
-      LEFT JOIN car_fuel_logs fl ON c.id = fl.car_id AND fl.date >= DATEADD(month, DATEDIFF(month, 0, GETDATE()), 0)
-      LEFT JOIN car_maintenance_logs ml ON c.id = ml.car_id AND ml.date >= DATEADD(month, DATEDIFF(month, 0, GETDATE()), 0)
-      GROUP BY c.plate_number, c.driver_name
-      HAVING SUM(ISNULL(fl.total_cost, 0) + ISNULL(ml.cost, 0)) > 0
+      OUTER APPLY (
+        SELECT ISNULL(SUM(fl.total_cost), 0) AS fuel_total
+        FROM car_fuel_logs fl
+        WHERE fl.car_id = c.id AND fl.date >= DATEADD(month, DATEDIFF(month, 0, GETDATE()), 0)
+      ) f
+      OUTER APPLY (
+        SELECT ISNULL(SUM(ml.cost), 0) AS maint_total
+        FROM car_maintenance_logs ml
+        WHERE ml.car_id = c.id AND ml.date >= DATEADD(month, DATEDIFF(month, 0, GETDATE()), 0)
+      ) m
+      WHERE (ISNULL(f.fuel_total, 0) + ISNULL(m.maint_total, 0)) > 0
       ORDER BY total_expense DESC
     `);
 
@@ -349,7 +362,7 @@ app.get('/api/analytics/dashboard', async (req, res) => {
         AND date >= DATEADD(month, DATEDIFF(month, 0, GETDATE()), 0)
     `);
 
-    const activeDays = Number(avgExpenseRes.recordset[0]?.active_days) || 1;
+    const activeDays = Number(avgExpenseRes.recordset[0]?.active_days) || 0;
     const totalMonthWithdrawals = Number(avgExpenseRes.recordset[0]?.total_withdrawals) || 0;
     const avgDailyExpense = Math.round(totalMonthWithdrawals / Math.max(activeDays, 1));
 

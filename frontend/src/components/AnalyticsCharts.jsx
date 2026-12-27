@@ -62,25 +62,36 @@ export default function AnalyticsCharts() {
   const graphWidth = chartWidth - padding * 2;
   const graphHeight = chartHeight - padding * 2;
 
+  const getPointX = (i, total) => {
+    if (total <= 1) return chartWidth / 2;
+    return padding + (i / (total - 1)) * graphWidth;
+  };
+
   const pointsDeposits = flowDays.map((d, i) => {
-    const x = padding + (i / Math.max(flowDays.length - 1, 1)) * graphWidth;
+    const x = getPointX(i, flowDays.length);
     const y = chartHeight - padding - ((Number(d.total_deposits) || 0) / maxVal) * graphHeight;
     return { x, y, day: d.day_date, val: d.total_deposits };
   });
 
   const pointsWithdrawals = flowDays.map((d, i) => {
-    const x = padding + (i / Math.max(flowDays.length - 1, 1)) * graphWidth;
+    const x = getPointX(i, flowDays.length);
     const y = chartHeight - padding - ((Number(d.total_withdrawals) || 0) / maxVal) * graphHeight;
     return { x, y, day: d.day_date, val: d.total_withdrawals };
   });
 
-  const dPathDeposits = pointsDeposits.length > 0 
+  const dPathDeposits = pointsDeposits.length > 0
     ? pointsDeposits.reduce((acc, p, i) => i === 0 ? `M ${p.x} ${p.y}` : `${acc} L ${p.x} ${p.y}`, '')
     : '';
 
-  const dPathWithdrawals = pointsWithdrawals.length > 0 
+  const dPathWithdrawals = pointsWithdrawals.length > 0
     ? pointsWithdrawals.reduce((acc, p, i) => i === 0 ? `M ${p.x} ${p.y}` : `${acc} L ${p.x} ${p.y}`, '')
     : '';
+
+  const xAxisLabelIndices = flowDays.length <= 1
+    ? (flowDays.length === 1 ? [0] : [])
+    : flowDays.length === 2
+      ? [0, 1]
+      : [0, Math.floor((flowDays.length - 1) / 2), flowDays.length - 1];
 
   // Donut Chart logic
   const categoryColors = [
@@ -93,27 +104,39 @@ export default function AnalyticsCharts() {
     car: '🚗 مصاريف سيارات',
     car_gas: '⛽ جاز سيارات',
     car_oil: '🛢️ زيت وصيانة سيارات',
+    car_other: '🔧 مصاريف سيارات أخرى',
     salary: '💵 رواتب وأجور',
     commission: '💰 عمولات ومكافآت',
     loan: '💸 سلف وتسهيلات',
     direct_rent: '🏢 إيجارات',
     direct_operational: '🔧 مصاريف تشغيلية',
-    other: '📝 أخرى'
+    direct_other: '📝 مصاريف عامة أخرى',
+    bank_deposit: '🏦 إيداع بنكي',
+    company_transfer: '🏢 تحويلات شركات',
+    owner_repayment: '🤝 سداد جاري المالك',
+    other: '📝 أخرى',
+    'أخرى': '📝 أخرى'
   };
 
-  let cumulativeAngle = 0;
+  const donutRadius = 42;
+  const donutCircumference = 2 * Math.PI * donutRadius;
+  let cumulativeOffset = 0;
+
   const donutSlices = (expensesByCategory || []).map((cat, i) => {
     const amount = Number(cat.total_amount) || 0;
-    const percentage = totalExpenseSum > 0 ? (amount / totalExpenseSum) * 100 : 0;
-    const angle = totalExpenseSum > 0 ? (amount / totalExpenseSum) * 360 : 0;
-    const startAngle = cumulativeAngle;
-    cumulativeAngle += angle;
+    const fraction = totalExpenseSum > 0 ? (amount / totalExpenseSum) : 0;
+    const percentage = fraction * 100;
+    const dashLength = fraction * donutCircumference;
+    const dashOffset = -cumulativeOffset;
+    cumulativeOffset += dashLength;
 
     return {
       ...cat,
       percentage: percentage.toFixed(1),
       color: categoryColors[i % categoryColors.length],
-      label: subTypeLabels[cat.sub_type] || cat.sub_type
+      label: subTypeLabels[cat.sub_type] || cat.sub_type,
+      dashLength,
+      dashOffset
     };
   });
 
@@ -179,20 +202,38 @@ export default function AnalyticsCharts() {
                   return (
                     <g key={idx}>
                       <line x1={padding} y1={y} x2={chartWidth - padding} y2={y} stroke="rgba(255,255,255,0.06)" strokeDasharray="4 4" />
-                      <text x={padding - 5} y={y + 4} fill="#64748b" fontSize="9" textAnchor="end">{valLabel >= 1000 ? `${(valLabel/1000).toFixed(0)}k` : valLabel}</text>
+                      <text x={padding - 5} y={y + 4} fill="#64748b" fontSize="9" textAnchor="end">{valLabel >= 1000 ? `${(valLabel / 1000).toFixed(0)}k` : valLabel}</text>
                     </g>
                   );
                 })}
 
                 {/* Deposits Line */}
-                {dPathDeposits && (
+                {dPathDeposits && flowDays.length > 1 && (
                   <path d={dPathDeposits} fill="none" stroke="#10b981" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
                 )}
 
                 {/* Withdrawals Line */}
-                {dPathWithdrawals && (
+                {dPathWithdrawals && flowDays.length > 1 && (
                   <path d={dPathWithdrawals} fill="none" stroke="#f43f5e" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
                 )}
+
+                {/* X-axis Date Labels */}
+                {xAxisLabelIndices.map((idx) => {
+                  const pt = pointsDeposits[idx];
+                  if (!pt) return null;
+                  return (
+                    <text
+                      key={`xlab-${idx}`}
+                      x={pt.x}
+                      y={chartHeight - 8}
+                      fill="#64748b"
+                      fontSize="9"
+                      textAnchor="middle"
+                    >
+                      {String(pt.day).slice(5)}
+                    </text>
+                  );
+                })}
 
                 {/* Data Points Hover */}
                 {pointsDeposits.map((p, i) => (
@@ -243,20 +284,49 @@ export default function AnalyticsCharts() {
             {donutSlices.length === 0 ? (
               <p className="no-chart-data">لا توجد مصاريف مسجلة هذا الشهر</p>
             ) : (
-              <div className="slices-list">
-                {donutSlices.map((slice, idx) => (
-                  <div key={idx} className="slice-row">
-                    <div className="slice-info">
-                      <span className="slice-dot" style={{ backgroundColor: slice.color }}></span>
-                      <span className="slice-name">{slice.label}</span>
-                    </div>
-                    <div className="slice-values">
-                      <span className="slice-amount">{Number(slice.total_amount).toLocaleString('ar-EG')} ج.م</span>
-                      <span className="slice-pct">({slice.percentage}%)</span>
-                    </div>
+              <>
+                {totalExpenseSum > 0 && (
+                  <div style={{ display: 'flex', justifyContent: 'center', marginBottom: '1rem' }}>
+                    <svg width="130" height="130" viewBox="0 0 120 120" aria-label="توزيع المصاريف">
+                      <g transform="rotate(-90 60 60)">
+                        {donutSlices.map((slice, idx) => (
+                          <circle
+                            key={idx}
+                            cx="60"
+                            cy="60"
+                            r={donutRadius}
+                            fill="transparent"
+                            stroke={slice.color}
+                            strokeWidth="16"
+                            strokeDasharray={`${slice.dashLength} ${donutCircumference}`}
+                            strokeDashoffset={slice.dashOffset}
+                          />
+                        ))}
+                      </g>
+                      <text x="60" y="57" textAnchor="middle" fill="currentColor" fontSize="10" fontWeight="700">
+                        {donutSlices.length} بند
+                      </text>
+                      <text x="60" y="71" textAnchor="middle" fill="#64748b" fontSize="8">
+                        الشهر الحالي
+                      </text>
+                    </svg>
                   </div>
-                ))}
-              </div>
+                )}
+                <div className="slices-list">
+                  {donutSlices.map((slice, idx) => (
+                    <div key={idx} className="slice-row">
+                      <div className="slice-info">
+                        <span className="slice-dot" style={{ backgroundColor: slice.color }}></span>
+                        <span className="slice-name">{slice.label}</span>
+                      </div>
+                      <div className="slice-values">
+                        <span className="slice-amount">{Number(slice.total_amount).toLocaleString('ar-EG')} ج.م</span>
+                        <span className="slice-pct">({slice.percentage}%)</span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </>
             )}
           </div>
         </div>
