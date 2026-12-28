@@ -1,0 +1,13 @@
+{
+  "name": "cash-safe-zk-agent",
+  "version": "1.0.0",
+  "description": "Windows Server sync bridge for ZKTeco MB20 to Cash Safe VPS",
+  "main": "sync.js",
+  "scripts": {
+    "start": "node sync.js",
+    "list-users": "node sync.js --users-only"
+  },
+  "dependencies": {
+    "zkteco-js": "^1.7.2"
+  }
+}

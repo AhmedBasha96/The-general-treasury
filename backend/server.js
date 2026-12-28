@@ -40,7 +40,6 @@ const transfersRouter = require('./routes/transfers');
 app.use('/api/transfers', transfersRouter);
 const attendanceRouter = require('./routes/attendance');
 app.use('/api/attendance', attendanceRouter);
-app.get('/iclock/cdata', attendanceRouter.handleAdmsHandshake);
 app.post('/iclock/cdata', attendanceRouter.handleAdmsPush);
 
 // POST /api/auth/login
@@ -2406,7 +2405,7 @@ const handleGetReps = async (req, res) => {
 
     const result = await request.query(`
       SELECT 
-        r.id, r.code, r.name, r.phone, r.type, r.classification, r.agency_id, r.supervisor_id, r.assigned_work_zone_id, r.allow_multi_location, r.created_at,
+        r.id, r.code, r.name, r.phone, r.type, r.classification, r.zk_user_id, r.agency_id, r.supervisor_id, r.assigned_work_zone_id, r.allow_multi_location, r.created_at,
         a.name AS agency_name, a.code AS agency_code,
         s.name AS supervisor_name, s.code AS supervisor_code,
         wz.name AS assigned_work_zone_name,
@@ -2419,7 +2418,7 @@ const handleGetReps = async (req, res) => {
       LEFT JOIN work_zones wz ON r.assigned_work_zone_id = wz.id
       LEFT JOIN transactions t ON r.id = t.rep_id
       ${agencyFilter}
-      GROUP BY r.id, r.code, r.name, r.phone, r.type, r.classification, r.agency_id, r.supervisor_id, r.assigned_work_zone_id, r.allow_multi_location, r.created_at, a.name, a.code, s.name, s.code, wz.name
+      GROUP BY r.id, r.code, r.name, r.phone, r.type, r.classification, r.zk_user_id, r.agency_id, r.supervisor_id, r.assigned_work_zone_id, r.allow_multi_location, r.created_at, a.name, a.code, s.name, s.code, wz.name
       ORDER BY r.name
     `);
     res.json(result.recordset);
@@ -2434,7 +2433,7 @@ app.get('/api/representatives', handleGetReps);
 
 // 3. POST /api/reps (Add new representative mapped to agency & work zone)
 app.post('/api/reps', async (req, res) => {
-  const { code, name, phone, type, classification, agency_id, supervisor_id, assigned_work_zone_id, allow_multi_location, password } = req.body;
+  const { code, name, phone, type, classification, zk_user_id, agency_id, supervisor_id, assigned_work_zone_id, allow_multi_location, password } = req.body;
 
   const repClassification = classification || 'retail_rep';
   const isRep = (repClassification === 'retail_rep' || repClassification === 'wholesale_rep');
@@ -2493,23 +2492,34 @@ app.post('/api/reps', async (req, res) => {
     const zoneId = assigned_work_zone_id ? parseInt(assigned_work_zone_id) : null;
     const isMultiLoc = (allow_multi_location || repClassification === 'driver' || repClassification === 'retail_rep' || repClassification === 'wholesale_rep') ? 1 : 0;
     const repAgencyId = (agency_id && agency_id !== '') ? parseInt(agency_id) : null;
+    const cleanZkId = zk_user_id ? String(zk_user_id).trim() : null;
 
     // Insert rep
-    await pool.request()
+    const insertRepRes = await pool.request()
       .input('code', sql.VarChar, code)
       .input('name', sql.NVarChar, name)
       .input('phone', sql.VarChar, phone || null)
       .input('type', sql.VarChar, isRep ? repType : 'retail')
       .input('classification', sql.VarChar, repClassification)
+      .input('zk_user_id', sql.VarChar, cleanZkId)
       .input('agency_id', sql.Int, repAgencyId)
       .input('supervisor_id', sql.Int, isRep ? supervisor_id || null : null)
       .input('assigned_work_zone_id', sql.Int, zoneId)
       .input('allow_multi_location', sql.Bit, isMultiLoc)
       .input('password', sql.VarChar, hashedPassword)
       .query(`
-        INSERT INTO representatives (code, name, phone, type, classification, agency_id, supervisor_id, assigned_work_zone_id, allow_multi_location, password)
-        VALUES (@code, @name, @phone, @type, @classification, @agency_id, @supervisor_id, @assigned_work_zone_id, @allow_multi_location, @password)
+        INSERT INTO representatives (code, name, phone, type, classification, zk_user_id, agency_id, supervisor_id, assigned_work_zone_id, allow_multi_location, password)
+        OUTPUT INSERTED.id
+        VALUES (@code, @name, @phone, @type, @classification, @zk_user_id, @agency_id, @supervisor_id, @assigned_work_zone_id, @allow_multi_location, @password)
       `);
+
+    const newRepId = insertRepRes.recordset[0]?.id;
+    if (newRepId && cleanZkId) {
+      await pool.request()
+        .input('repId', sql.Int, newRepId)
+        .input('zkId', sql.VarChar, cleanZkId)
+        .query('UPDATE attendance_logs SET rep_id = @repId WHERE zk_user_id = @zkId AND rep_id IS NULL');
+    }
 
     res.status(201).json({ message: 'تم إضافة الموظف/المندوب بنجاح' });
   } catch (error) {
@@ -2520,8 +2530,14 @@ app.post('/api/reps', async (req, res) => {
 
 // 3.1 PUT /api/reps/:id (Update representative details)
 app.put('/api/reps/:id', async (req, res) => {
-  const repId = req.params.id;
-  const { name, phone, agency_id, supervisor_id, assigned_work_zone_id, allow_multi_location, classification, type } = req.body;
+  const repId = parseInt(req.params.id, 10);
+  if (isNaN(repId)) {
+    return res.status(400).json({ error: 'معرف الموظف غير صالح' });
+  }
+  const { name, phone, agency_id, supervisor_id, assigned_work_zone_id, allow_multi_location, classification, type, zk_user_id } = req.body;
+  if (!name || !String(name).trim()) {
+    return res.status(400).json({ error: 'اسم الموظف مطلوب' });
+  }
 
   try {
     const pool = getPool();
@@ -2533,14 +2549,23 @@ app.put('/api/reps/:id', async (req, res) => {
 
     const currentRepResult = await pool.request()
       .input('repId', sql.Int, repId)
-      .query('SELECT code, classification FROM representatives WHERE id = @repId');
+      .query('SELECT code, classification, zk_user_id FROM representatives WHERE id = @repId');
+
+    if (currentRepResult.recordset.length === 0) {
+      return res.status(404).json({ error: 'الموظف غير موجود' });
+    }
+
+    const cleanZkId = zk_user_id !== undefined
+      ? (zk_user_id && String(zk_user_id).trim() !== '' ? String(zk_user_id).trim() : null)
+      : currentRepResult.recordset[0].zk_user_id;
 
     await pool.request()
       .input('repId', sql.Int, repId)
-      .input('name', sql.NVarChar, name)
+      .input('name', sql.NVarChar, String(name).trim())
       .input('phone', sql.VarChar, phone || null)
       .input('type', sql.VarChar, type || 'retail')
       .input('classification', sql.VarChar, repCls)
+      .input('zk_user_id', sql.VarChar, cleanZkId)
       .input('agency_id', sql.Int, agency_id || null)
       .input('supervisor_id', sql.Int, supervisor_id || null)
       .input('assigned_work_zone_id', sql.Int, zoneId)
@@ -2551,12 +2576,20 @@ app.put('/api/reps/:id', async (req, res) => {
             phone = @phone,
             type = @type,
             classification = @classification,
+            zk_user_id = @zk_user_id,
             agency_id = @agency_id,
             supervisor_id = @supervisor_id,
             assigned_work_zone_id = @assigned_work_zone_id,
             allow_multi_location = @allow_multi_location
         WHERE id = @repId
       `);
+
+    if (cleanZkId) {
+      await pool.request()
+        .input('repId', sql.Int, repId)
+        .input('zkId', sql.VarChar, cleanZkId)
+        .query('UPDATE attendance_logs SET rep_id = @repId WHERE zk_user_id = @zkId AND (rep_id IS NULL OR rep_id <> @repId)');
+    }
 
     // If rep code matches a supervisor or is supervisor_staff, update supervisors table too
     if (currentRepResult.recordset.length > 0 && currentRepResult.recordset[0].code) {
@@ -4901,8 +4934,6 @@ app.post('/api/payroll/generate', async (req, res) => {
 
   const startDateStr = `${y}-${String(m).padStart(2, '0')}-01`;
   const nextMonthY = m === 12 ? y + 1 : y;
-  const nextMonthM = m === 12 ? 1 : m + 1;
-  const endDateStr = `${nextMonthY}-${String(nextMonthM).padStart(2, '0')}-01`;
 
   try {
     const pool = getPool();

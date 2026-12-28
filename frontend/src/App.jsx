@@ -1014,7 +1014,7 @@ ${tx.notes ? `<div class="notes-box"><strong>ملاحظات:</strong>${tx.notes}
   const [supervisorSuccess, setSupervisorSuccess] = useState('');
 
   // New Representative Form State
-  const [newRep, setNewRep] = useState({ code: '', name: '', phone: '', type: 'retail', classification: 'retail_rep', agency_id: '', supervisor_id: '', assigned_work_zone_id: '', password: '' });
+  const [newRep, setNewRep] = useState({ code: '', name: '', phone: '', type: 'retail', classification: 'retail_rep', zk_user_id: '', agency_id: '', supervisor_id: '', assigned_work_zone_id: '', password: '' });
   const [repError, setRepError] = useState('');
   const [repSuccess, setRepSuccess] = useState('');
   const [workZonesList, setWorkZonesList] = useState([]);
@@ -1428,6 +1428,7 @@ ${tx.notes ? `<div class="notes-box"><strong>ملاحظات:</strong>${tx.notes}
           phone: editingRepZone.phone,
           type: editingRepZone.type,
           classification: editingRepZone.classification,
+          zk_user_id: editingRepZone.zk_user_id,
           agency_id: editingRepZone.agency_id,
           supervisor_id: editingRepZone.supervisor_id,
           assigned_work_zone_id: editingRepZone.assigned_work_zone_id || null
@@ -1459,6 +1460,7 @@ ${tx.notes ? `<div class="notes-box"><strong>ملاحظات:</strong>${tx.notes}
           phone: editingRep.phone || null,
           type: editingRep.classification === 'wholesale_rep' ? 'wholesale' : 'retail',
           classification: editingRep.classification || 'retail_rep',
+          zk_user_id: editingRep.zk_user_id || '',
           agency_id: (editingRep.agency_id && editingRep.agency_id !== '') ? parseInt(editingRep.agency_id) : null,
           supervisor_id: isRep ? (editingRep.supervisor_id || null) : null,
           assigned_work_zone_id: editingRep.assigned_work_zone_id || null,
@@ -1877,7 +1879,7 @@ ${tx.notes ? `<div class="notes-box"><strong>ملاحظات:</strong>${tx.notes}
       const data = await res.json();
       if (res.ok) {
         setRepSuccess('تم إضافة المندوب بنجاح!');
-        setNewRep({ code: '', name: '', phone: '', type: 'retail', classification: 'retail_rep', agency_id: '', supervisor_id: '', assigned_work_zone_id: '', allow_multi_location: true, password: '' });
+        setNewRep({ code: '', name: '', phone: '', type: 'retail', classification: 'retail_rep', zk_user_id: '', agency_id: '', supervisor_id: '', assigned_work_zone_id: '', allow_multi_location: true, password: '' });
         loadReps();
         loadDashboard();
         loadAgencies();
@@ -2658,7 +2660,14 @@ ${tx.notes ? `<div class="notes-box"><strong>ملاحظات:</strong>${tx.notes}
           <tbody>
             {filtered.map(rep => (
               <tr key={rep.id}>
-                <td><strong>{rep.code}</strong></td>
+                <td>
+                  <strong>{rep.code}</strong>
+                  {rep.zk_user_id && (
+                    <div style={{ fontSize: '0.72rem', color: '#38bdf8', marginTop: '0.15rem' }}>
+                      🕒 بصمة ZK: {rep.zk_user_id}
+                    </div>
+                  )}
+                </td>
                 <td>{rep.name}</td>
                 <td>{rep.agency_name ? `${rep.agency_name} (${rep.agency_code})` : <em style={{ color: 'var(--text-secondary)' }}>—</em>}</td>
                 <td>{rep.phone || '—'}</td>
@@ -4712,7 +4721,14 @@ ${tx.notes ? `<div class="notes-box"><strong>ملاحظات:</strong>${tx.notes}
                                     <tbody>
                                       {group.repsList.map(rep => (
                                         <tr key={rep.id}>
-                                          <td><strong>{rep.code}</strong></td>
+                                          <td>
+                                            <strong>{rep.code}</strong>
+                                            {rep.zk_user_id && (
+                                              <div style={{ fontSize: '0.72rem', color: '#38bdf8', marginTop: '0.15rem' }}>
+                                                🕒 بصمة ZK: {rep.zk_user_id}
+                                              </div>
+                                            )}
+                                          </td>
                                           <td>{rep.name}</td>
                                           <td>{rep.supervisor_name ? `${rep.supervisor_name} (${rep.supervisor_code})` : <em style={{ color: 'var(--text-secondary)' }}>لا يوجد</em>}</td>
                                           <td>{rep.phone || '—'}</td>
@@ -4722,6 +4738,7 @@ ${tx.notes ? `<div class="notes-box"><strong>ملاحظات:</strong>${tx.notes}
                                             <div style={{ display: 'flex', gap: '0.5rem' }}>
                                               <button className="btn btn-secondary" style={{ padding: '0.4rem 0.8rem', fontSize: '0.8rem' }} onClick={() => handleViewLedger(rep.id)}>📂 كشف حساب</button>
                                               {currentUser.role === 'manager' && (<>
+                                                <button className="btn btn-secondary" style={{ padding: '0.4rem 0.8rem', fontSize: '0.8rem', backgroundColor: 'rgba(59, 130, 246, 0.1)', color: '#3b82f6', borderColor: 'rgba(59, 130, 246, 0.2)' }} onClick={() => setEditingRep(rep)}>✏️ تعديل</button>
                                                 <button className="btn btn-secondary" style={{ padding: '0.4rem 0.8rem', fontSize: '0.8rem', backgroundColor: 'rgba(234,179,8,0.1)', color: '#eab308', borderColor: 'rgba(234,179,8,0.2)' }} onClick={() => handleUpdateRepPassword(rep.id, rep.name)}>🔑</button>
                                                 <button className="btn btn-secondary" style={{ padding: '0.4rem 0.8rem', fontSize: '0.8rem', backgroundColor: 'var(--danger-bg)', color: 'var(--danger)', borderColor: 'rgba(244,63,94,0.2)' }} onClick={() => handleDeleteRep(rep.id, rep.name)}>🗑️</button>
                                               </>)}
@@ -4745,12 +4762,21 @@ ${tx.notes ? `<div class="notes-box"><strong>ملاحظات:</strong>${tx.notes}
                                     <tbody>
                                       {uncategorizedReps.filter(r => r.classification === 'retail_rep' || r.classification === 'wholesale_rep' || !r.classification).map(rep => (
                                         <tr key={rep.id}>
-                                          <td><strong>{rep.code}</strong></td><td>{rep.name}</td><td>{rep.phone || '—'}</td>
+                                          <td>
+                                            <strong>{rep.code}</strong>
+                                            {rep.zk_user_id && (
+                                              <div style={{ fontSize: '0.72rem', color: '#38bdf8', marginTop: '0.15rem' }}>
+                                                🕒 بصمة ZK: {rep.zk_user_id}
+                                              </div>
+                                            )}
+                                          </td>
+                                          <td>{rep.name}</td><td>{rep.phone || '—'}</td>
                                           <td><span style={{ fontWeight: 800, color: Number(rep.balance) >= 0 ? 'var(--success)' : 'var(--danger)' }}>{Number(rep.balance).toLocaleString('en-US', { minimumFractionDigits: 2 })} ج.م</span></td>
                                           <td>
                                             <div style={{ display: 'flex', gap: '0.5rem' }}>
                                               <button className="btn btn-secondary" style={{ padding: '0.4rem 0.8rem', fontSize: '0.8rem' }} onClick={() => handleViewLedger(rep.id)}>📂 كشف حساب</button>
                                               {currentUser.role === 'manager' && (<>
+                                                <button className="btn btn-secondary" style={{ padding: '0.4rem 0.8rem', fontSize: '0.8rem', backgroundColor: 'rgba(59, 130, 246, 0.1)', color: '#3b82f6', borderColor: 'rgba(59, 130, 246, 0.2)' }} onClick={() => setEditingRep(rep)}>✏️ تعديل</button>
                                                 <button className="btn btn-secondary" style={{ padding: '0.4rem 0.8rem', fontSize: '0.8rem', backgroundColor: 'rgba(234,179,8,0.1)', color: '#eab308', borderColor: 'rgba(234,179,8,0.2)' }} onClick={() => handleUpdateRepPassword(rep.id, rep.name)}>🔑</button>
                                                 <button className="btn btn-secondary" style={{ padding: '0.4rem 0.8rem', fontSize: '0.8rem', backgroundColor: 'var(--danger-bg)', color: 'var(--danger)', borderColor: 'rgba(244,63,94,0.2)' }} onClick={() => handleDeleteRep(rep.id, rep.name)}>🗑️</button>
                                               </>)}
@@ -4872,6 +4898,10 @@ ${tx.notes ? `<div class="notes-box"><strong>ملاحظات:</strong>${tx.notes}
                         <div className="form-group" style={{ marginBottom: '1rem' }}>
                           <label>الاسم بالكامل <span style={{ color: 'var(--danger)' }}>*</span></label>
                           <input type="text" placeholder="مثال: محمد السيد أحمد" value={newRep.name} onChange={(e) => setNewRep({ ...newRep, name: e.target.value })} required />
+                        </div>
+                        <div className="form-group" style={{ marginBottom: '1rem' }}>
+                          <label>🕒 رقم الموظف على جهاز البصمة ZKTeco (اختياري)</label>
+                          <input type="text" placeholder="مثال: 1 أو 15 (الـ ID المسجل على جهاز البصمة)" value={newRep.zk_user_id || ''} onChange={(e) => setNewRep({ ...newRep, zk_user_id: e.target.value })} />
                         </div>
                         {(newRep.classification === 'retail_rep' || newRep.classification === 'wholesale_rep' || newRep.classification === 'driver') && (
                           <div className="form-group" style={{ marginBottom: '1rem' }}>
@@ -5036,6 +5066,15 @@ ${tx.notes ? `<div class="notes-box"><strong>ملاحظات:</strong>${tx.notes}
                             value={editingRep.phone || ''}
                             onChange={(e) => setEditingRep({ ...editingRep, phone: e.target.value })}
                             placeholder="مثال: 010xxxxxxxx"
+                          />
+                        </div>
+                        <div className="form-group" style={{ marginBottom: '1rem' }}>
+                          <label>🕒 رقم الموظف على جهاز البصمة ZKTeco (ZK ID)</label>
+                          <input
+                            type="text"
+                            value={editingRep.zk_user_id || ''}
+                            onChange={(e) => setEditingRep({ ...editingRep, zk_user_id: e.target.value })}
+                            placeholder="مثال: 1 أو 15 (الرقم المسجل على جهاز البصمة)"
                           />
                         </div>
                         {(editingRep.classification === 'retail_rep' || editingRep.classification === 'wholesale_rep' || editingRep.classification === 'driver') && (
