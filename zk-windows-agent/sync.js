@@ -80,6 +80,14 @@ async function syncOnce() {
     console.log(`[${nowStr}] Connecting to ZKTeco MB20 at ${ZK_IP}:${ZK_PORT}...`);
     await zk.createSocket();
 
+    // Read-only clock check for diagnostics
+    try {
+      const devTime = await zk.getTime();
+      if (devTime && !isNaN(new Date(devTime).getTime())) {
+        console.log(`[${nowStr}] MB20 Device Clock: ${formatLocalDateTime(new Date(devTime))}`);
+      }
+    } catch {}
+
     // Export users list so admin can see exact PINs on the device
     try {
       const usersRes = await zk.getUsers();
@@ -147,7 +155,7 @@ async function syncOnce() {
         dayKey,
         record: {
           zk_user_id: log.zkId,
-          check_in: formatLocalDateTime(log.t),
+          check_in: log.t.toISOString(),
           device_name: DEVICE_NAME
         }
       });

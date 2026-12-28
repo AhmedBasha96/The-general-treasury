@@ -7,19 +7,32 @@ const { getPool, sql } = require('../db');
 const STANDARD_WORK_START_HOUR = 8;
 const STANDARD_WORK_START_MINUTE = 0;
 
-// Helper to format local date as YYYY-MM-DD (matching local check_in hours)
+const APP_TIMEZONE = process.env.APP_TIMEZONE || 'Africa/Cairo';
+
+// Helper to format date in Cairo local time as YYYY-MM-DD
 function formatLocalDate(dateObj) {
-  const y = dateObj.getFullYear();
-  const m = String(dateObj.getMonth() + 1).padStart(2, '0');
-  const d = String(dateObj.getDate()).padStart(2, '0');
-  return `${y}-${m}-${d}`;
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: APP_TIMEZONE,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit'
+  }).formatToParts(dateObj);
+  const map = Object.fromEntries(parts.map(p => [p.type, p.value]));
+  return `${map.year}-${map.month}-${map.day}`;
 }
 
-// Helper to determine status and late minutes based on arrival time
+// Helper to determine status and late minutes based on arrival time in Cairo local time
 function calculateAttendanceStatus(checkInDate) {
   const checkIn = new Date(checkInDate);
-  const hour = checkIn.getHours();
-  const minute = checkIn.getMinutes();
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: APP_TIMEZONE,
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false
+  }).formatToParts(checkIn);
+  const map = Object.fromEntries(parts.map(p => [p.type, p.value]));
+  const hour = parseInt(map.hour, 10) % 24;
+  const minute = parseInt(map.minute, 10);
 
   const arrivalMinutesFromMidnight = hour * 60 + minute;
   const officialMinutesFromMidnight = STANDARD_WORK_START_HOUR * 60 + STANDARD_WORK_START_MINUTE;

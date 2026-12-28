@@ -23,6 +23,7 @@ services:
     restart: always
     environment:
       - PORT=5000
+      - TZ=Africa/Cairo
       - DB_SERVER=db
       - DB_USER=sa
       - DB_PASSWORD=CashSafePassword123!

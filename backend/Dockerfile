@@ -1,5 +1,7 @@
 FROM node:18-alpine
 
+RUN apk add --no-cache tzdata
+
 WORKDIR /app
 
 # Copy dependency manifests
