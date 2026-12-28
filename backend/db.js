@@ -197,11 +197,10 @@ async function createTables() {
           ALTER TABLE representatives ADD zk_user_id VARCHAR(50) NULL;
         END
 
-        -- Add assigned_work_zone_id column if missing
+        -- Add assigned_work_zone_id column if missing (FK added after work_zones table exists)
         IF NOT EXISTS (SELECT * FROM sys.columns WHERE object_id = OBJECT_ID('representatives') AND name = 'assigned_work_zone_id')
         BEGIN
           ALTER TABLE representatives ADD assigned_work_zone_id INT NULL;
-          ALTER TABLE representatives ADD CONSTRAINT FK_reps_work_zones FOREIGN KEY (assigned_work_zone_id) REFERENCES work_zones(id) ON DELETE SET NULL;
         END
 
         -- Add allow_multi_location column if missing
@@ -542,33 +541,6 @@ async function createTables() {
       BEGIN
         ALTER TABLE cars ADD last_oil_change_date DATETIME NULL;
       END
-
-      -- Reset oil change tracking for cars that have never had an oil change recorded in car_maintenance_logs
-      IF EXISTS (SELECT * FROM sys.tables WHERE name = 'car_maintenance_logs')
-      BEGIN
-        UPDATE c
-        SET c.last_oil_change_km = m.last_odo,
-            c.next_oil_change_km = m.next_km,
-            c.last_oil_change_date = m.last_date
-        FROM cars c
-        INNER JOIN (
-          SELECT 
-            car_id, 
-            MAX(odometer_reading) AS last_odo, 
-            MAX(next_service_km) AS next_km,
-            MAX(date) AS last_date
-          FROM car_maintenance_logs
-          GROUP BY car_id
-        ) m ON c.id = m.car_id;
-
-        UPDATE c
-        SET c.last_oil_change_km = NULL,
-            c.next_oil_change_km = NULL,
-            c.last_oil_change_date = NULL
-        FROM cars c
-        LEFT JOIN car_maintenance_logs ml ON c.id = ml.car_id
-        WHERE ml.id IS NULL;
-      END
     `);
 
     // Create car_fuel_logs table if not exists
@@ -696,6 +668,13 @@ async function createTables() {
             is_active BIT NOT NULL DEFAULT 1,
             created_at DATETIME DEFAULT GETDATE()
           );
+        END
+
+        -- Ensure FK_reps_work_zones exists now that work_zones table is guaranteed to exist
+        IF EXISTS (SELECT * FROM sys.columns WHERE object_id = OBJECT_ID('representatives') AND name = 'assigned_work_zone_id')
+           AND NOT EXISTS (SELECT * FROM sys.foreign_keys WHERE name = 'FK_reps_work_zones')
+        BEGIN
+          ALTER TABLE representatives ADD CONSTRAINT FK_reps_work_zones FOREIGN KEY (assigned_work_zone_id) REFERENCES work_zones(id) ON DELETE SET NULL;
         END
 
         -- Add GPS & Geofence columns to attendance_logs if missing

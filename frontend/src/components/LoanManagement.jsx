@@ -8,6 +8,9 @@ export default function LoanManagement({ banks = [], carsList = [], onRefreshDas
 
   // New Loan Form State
   const [showAddModal, setShowAddModal] = useState(false);
+  const [entityAutoSynced, setEntityAutoSynced] = useState(true);
+  const [savingLoan, setSavingLoan] = useState(false);
+  const [modalError, setModalError] = useState('');
   const [newLoan, setNewLoan] = useState({
     title: '',
     loan_type: 'bank_loan',
@@ -63,6 +66,7 @@ export default function LoanManagement({ banks = [], carsList = [], onRefreshDas
   const [payError, setPayError] = useState('');
 
   const handleOpenEditModal = (loan) => {
+    setModalError('');
     setEditingLoan(loan);
     setEditLoanForm({
       title: loan.title || '',
@@ -86,14 +90,17 @@ export default function LoanManagement({ banks = [], carsList = [], onRefreshDas
 
   const handleEditLoanSubmit = async (e) => {
     e.preventDefault();
+    if (savingLoan) return;
+    setModalError('');
     setError('');
     setSuccessMsg('');
 
     if (!editLoanForm.title || !editLoanForm.entity_name || !editLoanForm.total_amount || !editLoanForm.installment_amount || !editLoanForm.total_installments || !editLoanForm.start_date) {
-      setError('يرجى ملء كافة البيانات المطلوبة للقرض');
+      setModalError('يرجى ملء كافة البيانات المطلوبة للقرض');
       return;
     }
 
+    setSavingLoan(true);
     try {
       const res = await fetch(`/api/loans/${editingLoan.id}`, {
         method: 'PUT',
@@ -108,10 +115,12 @@ export default function LoanManagement({ banks = [], carsList = [], onRefreshDas
         fetchLoans();
         if (onRefreshDashboard) onRefreshDashboard();
       } else {
-        setError(data.error || 'حدث خطأ أثناء تعديل القرض');
+        setModalError(data.error || 'حدث خطأ أثناء تعديل القرض');
       }
     } catch (err) {
-      setError('تعذر الاتصال بالسيرفر');
+      setModalError('تعذر الاتصال بالسيرفر');
+    } finally {
+      setSavingLoan(false);
     }
   };
 
@@ -160,14 +169,17 @@ export default function LoanManagement({ banks = [], carsList = [], onRefreshDas
 
   const handleAddLoanSubmit = async (e) => {
     e.preventDefault();
+    if (savingLoan) return;
+    setModalError('');
     setError('');
     setSuccessMsg('');
 
     if (!newLoan.title || !newLoan.entity_name || !newLoan.total_amount || !newLoan.installment_amount || !newLoan.total_installments || !newLoan.start_date) {
-      setError('يرجى ملء كافة البيانات المطلوبة للقرض');
+      setModalError('يرجى ملء كافة البيانات المطلوبة للقرض');
       return;
     }
 
+    setSavingLoan(true);
     try {
       const res = await fetch('/api/loans', {
         method: 'POST',
@@ -179,6 +191,7 @@ export default function LoanManagement({ banks = [], carsList = [], onRefreshDas
       if (res.ok) {
         setSuccessMsg('تم إضافة القرض وتوليد جدول الأقساط بنجاح!');
         setShowAddModal(false);
+        setEntityAutoSynced(true);
         setNewLoan({
           title: '',
           loan_type: 'bank_loan',
@@ -193,16 +206,19 @@ export default function LoanManagement({ banks = [], carsList = [], onRefreshDas
           initial_paid_amount: '',
           start_date: new Date().toISOString().split('T')[0],
           interest_rate: '',
+          due_day: '15',
           due_day_text: '15 من كل شهر',
           frequency: 'monthly',
           notes: ''
         });
         fetchLoans();
       } else {
-        setError(data.error || 'حدث خطأ أثناء حفظ القرض');
+        setModalError(data.error || 'حدث خطأ أثناء حفظ القرض');
       }
     } catch (err) {
-      setError('تعذر الاتصال بالسيرفر');
+      setModalError('تعذر الاتصال بالسيرفر');
+    } finally {
+      setSavingLoan(false);
     }
   };
 
@@ -498,8 +514,10 @@ export default function LoanManagement({ banks = [], carsList = [], onRefreshDas
           <div className="panel modal-content" style={{ maxWidth: '650px', maxHeight: '88vh', overflowY: 'auto' }}>
             <div className="panel-header">
               <h2 className="panel-title">➕ إضافة قرض / التزام مالي جديد</h2>
-              <button className="btn btn-secondary" onClick={() => setShowAddModal(false)}>✕ إغلاق</button>
+              <button className="btn btn-secondary" onClick={() => { setShowAddModal(false); setModalError(''); }}>✕ إغلاق</button>
             </div>
+
+            {modalError && <div className="alert alert-error" style={{ marginBottom: '1rem' }}>⚠️ {modalError}</div>}
 
             <form onSubmit={handleAddLoanSubmit}>
               <div className="form-grid">
@@ -509,7 +527,10 @@ export default function LoanManagement({ banks = [], carsList = [], onRefreshDas
                     type="text"
                     placeholder="مثال: قرض ابوظبي الاسلامي، قرض بنك مصر..."
                     value={newLoan.title}
-                    onChange={e => setNewLoan({ ...newLoan, title: e.target.value, entity_name: newLoan.entity_name || e.target.value })}
+                    onChange={e => {
+                      const val = e.target.value;
+                      setNewLoan({ ...newLoan, title: val, entity_name: entityAutoSynced ? val : newLoan.entity_name });
+                    }}
                     required
                   />
                 </div>
@@ -529,7 +550,10 @@ export default function LoanManagement({ banks = [], carsList = [], onRefreshDas
                     type="text"
                     placeholder="اسم البنك (مثال: ابوظبي الاسلامي، CIB، فاب مصر...)"
                     value={newLoan.entity_name}
-                    onChange={e => setNewLoan({ ...newLoan, entity_name: e.target.value })}
+                    onChange={e => {
+                      setEntityAutoSynced(e.target.value === '');
+                      setNewLoan({ ...newLoan, entity_name: e.target.value });
+                    }}
                     required
                   />
                 </div>
@@ -703,8 +727,8 @@ export default function LoanManagement({ banks = [], carsList = [], onRefreshDas
                 </div>
               </div>
 
-              <button type="submit" className="btn btn-primary" style={{ width: '100%', marginTop: '1rem' }}>
-                حفظ القرض وتوليد جدول الأقساط تلقائياً 🚀
+              <button type="submit" disabled={savingLoan} className="btn btn-primary" style={{ width: '100%', marginTop: '1rem' }}>
+                {savingLoan ? 'جاري الحفظ...' : 'حفظ القرض وتوليد جدول الأقساط تلقائياً 🚀'}
               </button>
             </form>
           </div>
@@ -717,8 +741,10 @@ export default function LoanManagement({ banks = [], carsList = [], onRefreshDas
           <div className="panel modal-content" style={{ maxWidth: '650px', maxHeight: '88vh', overflowY: 'auto' }}>
             <div className="panel-header">
               <h2 className="panel-title">✏️ تعديل بيانات القرض / الالتزام المالي</h2>
-              <button className="btn btn-secondary" onClick={() => setEditingLoan(null)}>✕ إغلاق</button>
+              <button className="btn btn-secondary" onClick={() => { setEditingLoan(null); setModalError(''); }}>✕ إغلاق</button>
             </div>
+
+            {modalError && <div className="alert alert-error" style={{ marginBottom: '1rem' }}>⚠️ {modalError}</div>}
 
             <form onSubmit={handleEditLoanSubmit}>
               <div className="form-grid">
@@ -888,8 +914,8 @@ export default function LoanManagement({ banks = [], carsList = [], onRefreshDas
                 </div>
               </div>
 
-              <button type="submit" className="btn btn-primary" style={{ width: '100%', marginTop: '1rem' }}>
-                💾 حفظ التعديلات
+              <button type="submit" disabled={savingLoan} className="btn btn-primary" style={{ width: '100%', marginTop: '1rem' }}>
+                {savingLoan ? 'جاري الحفظ...' : '💾 حفظ التعديلات'}
               </button>
             </form>
           </div>

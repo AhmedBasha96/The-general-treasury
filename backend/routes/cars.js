@@ -62,8 +62,10 @@ async function processAndSaveImage(file, base64Str) {
     console.error('Error during sharp image compression:', err);
   }
 
-  // Fallback if sharp fails
-  const fallbackName = `${Date.now()}_${originalName.replace(/\s+/g, '_')}`;
+  // Fallback if sharp fails: only save allowed safe image extensions with generated filename
+  const rawExt = path.extname(String(originalName || '')).toLowerCase();
+  const safeExt = ['.jpg', '.jpeg', '.png', '.webp'].includes(rawExt) ? rawExt : '.jpg';
+  const fallbackName = `${Date.now()}_${Math.random().toString(36).substring(2, 7)}${safeExt}`;
   const fallbackPath = path.join(uploadsDir, fallbackName);
   fs.writeFileSync(fallbackPath, fileBuffer);
   return `uploads/cars/${fallbackName}`.replace(/\\/g, '/');
@@ -454,24 +456,28 @@ router.put('/:id', upload.single('image'), async (req, res) => {
 
 // GET /api/driver/my-car/:repId - Driver Portal endpoint to fetch assigned car
 router.get('/driver/my-car/:repId', async (req, res) => {
-  const { repId } = req.params;
+  const repIdNum = parseInt(req.params.repId, 10);
+  if (isNaN(repIdNum)) {
+    return res.status(400).json({ error: 'معرف السائق غير صالح' });
+  }
   try {
     const pool = getPool();
     const result = await pool.request()
-      .input('repId', sql.Int, repId)
+      .input('repId', sql.Int, repIdNum)
       .query(`
         SELECT TOP 1
           c.id, c.plate_number, c.plate_letters, c.plate_numbers, c.driver_name, c.driver_rep_id,
           c.vehicle_type, c.model, c.image_path, ISNULL(c.odometer_km, 0) AS odometer_km,
           ISNULL(c.last_odometer, ISNULL(c.odometer_km, 0)) AS last_odometer,
           ISNULL(c.oil_change_interval_km, 10000) AS oil_change_interval_km,
-          ISNULL(c.last_oil_change_km, 0) AS last_oil_change_km,
-          ISNULL(c.next_oil_change_km, ISNULL(c.last_oil_change_km, 0) + ISNULL(c.oil_change_interval_km, 10000)) AS next_oil_change_km,
+          c.last_oil_change_km,
+          c.next_oil_change_km,
           CONVERT(VARCHAR(10), c.license_expiry_date, 120) AS license_expiry_date,
           ISNULL(c.status, N'نشطة') AS status, ISNULL(c.fuel_type, N'سولار') AS fuel_type, c.notes
         FROM cars c
-        WHERE c.driver_rep_id = @repId OR c.driver_name LIKE '%' + (SELECT name FROM representatives WHERE id = @repId) + '%'
-        ORDER BY c.id DESC
+        WHERE c.driver_rep_id = @repId
+           OR (c.driver_rep_id IS NULL AND LTRIM(RTRIM(c.driver_name)) = (SELECT LTRIM(RTRIM(name)) FROM representatives WHERE id = @repId))
+        ORDER BY CASE WHEN c.driver_rep_id = @repId THEN 0 ELSE 1 END, c.id DESC
       `);
       
     if (result.recordset.length === 0) {
@@ -677,11 +683,12 @@ router.post('/driver/oil-change', async (req, res) => {
     
     // Fetch management designated oil interval for this car
     const carRes = await pool.request()
-      .input('car_id', sql.Int, car_id)
+      .input('car_id', sql.Int, carIdNum)
       .query(`SELECT ISNULL(oil_change_interval_km, 10000) AS interval FROM cars WHERE id = @car_id`);
 
     const interval = carRes.recordset[0]?.interval || 10000;
-    const nextKm = next_service_km ? parseInt(next_service_km, 10) : (odo + interval);
+    const parsedNextKm = next_service_km ? parseSafeInt(next_service_km) : null;
+    const nextKm = (parsedNextKm !== null && parsedNextKm > odo) ? parsedNextKm : (odo + interval);
     const mtype = `تغيير زيت موتور وفلاتر (${interval.toLocaleString()} كم)`;
 
     // Safely check if driver_rep_id exists in representatives table
@@ -698,7 +705,7 @@ router.post('/driver/oil-change', async (req, res) => {
 
     // Insert into car_maintenance_logs
     await pool.request()
-      .input('car_id', sql.Int, car_id)
+      .input('car_id', sql.Int, carIdNum)
       .input('driver_rep', sql.Int, validRepId)
       .input('mtype', sql.NVarChar(100), mtype)
       .input('odo', sql.Int, odo)
@@ -713,7 +720,7 @@ router.post('/driver/oil-change', async (req, res) => {
       
     // Update car odometer_km and oil change status
     await pool.request()
-      .input('car_id', sql.Int, car_id)
+      .input('car_id', sql.Int, carIdNum)
       .input('odo', sql.Int, odo)
       .input('interval', sql.Int, interval)
       .input('nextKm', sql.Int, nextKm)
@@ -849,12 +856,16 @@ router.put('/fuel-logs/:logId', upload.single('image'), async (req, res) => {
           fuel_type = ISNULL(@ftype, fuel_type),
           price_per_liter = ISNULL(@price, price_per_liter),
           liters = ISNULL(@liters, liters),
-          total_cost = ISNULL(@cost, total_cost),
-          station_name = @station,
-          notes = @notes
+          total_cost = ISNULL(@cost, total_cost)
     `;
+    if (station_name !== undefined) query += `, station_name = @station`;
+    if (notes !== undefined) query += `, notes = @notes`;
     if (imagePath) query += `, image_path = @imgPath`;
-    if (date) query += `, date = @date`;
+    if (date) {
+      const d = new Date(date);
+      if (isNaN(d.getTime())) return res.status(400).json({ error: 'صيغة التاريخ غير صحيحة' });
+      query += `, date = @date`;
+    }
     query += ` WHERE id = @id; SELECT car_id FROM car_fuel_logs WHERE id = @id;`;
 
     const reqQuery = pool.request()
@@ -863,10 +874,10 @@ router.put('/fuel-logs/:logId', upload.single('image'), async (req, res) => {
       .input('ftype', sql.NVarChar(50), fuel_type || null)
       .input('price', sql.Decimal(18, 2), isNaN(price) ? null : price)
       .input('liters', sql.Decimal(18, 2), isNaN(ltr) ? null : ltr)
-      .input('cost', sql.Decimal(18, 2), isNaN(cost) ? null : cost)
-      .input('station', sql.NVarChar(255), station_name || null)
-      .input('notes', sql.NVarChar(sql.MAX), notes || null);
+      .input('cost', sql.Decimal(18, 2), isNaN(cost) ? null : cost);
 
+    if (station_name !== undefined) reqQuery.input('station', sql.NVarChar(255), station_name || null);
+    if (notes !== undefined) reqQuery.input('notes', sql.NVarChar(sql.MAX), notes || null);
     if (imagePath) reqQuery.input('imgPath', sql.NVarChar(sql.MAX), imagePath);
     if (date) reqQuery.input('date', sql.DateTime, new Date(date));
 
@@ -878,8 +889,8 @@ router.put('/fuel-logs/:logId', upload.single('image'), async (req, res) => {
         .input('car_id', sql.Int, carId)
         .query(`
           UPDATE cars
-          SET last_odometer = (SELECT MAX(odometer_reading) FROM car_fuel_logs WHERE car_id = @car_id),
-              odometer_km = (SELECT MAX(odometer_reading) FROM car_fuel_logs WHERE car_id = @car_id)
+          SET last_odometer = ISNULL((SELECT MAX(v) FROM (SELECT MAX(odometer_reading) AS v FROM car_fuel_logs WHERE car_id = @car_id UNION ALL SELECT MAX(odometer_reading) AS v FROM car_maintenance_logs WHERE car_id = @car_id) t), ISNULL(last_odometer, 0)),
+              odometer_km = ISNULL((SELECT MAX(v) FROM (SELECT MAX(odometer_reading) AS v FROM car_fuel_logs WHERE car_id = @car_id UNION ALL SELECT MAX(odometer_reading) AS v FROM car_maintenance_logs WHERE car_id = @car_id) t), ISNULL(odometer_km, 0))
           WHERE id = @car_id
         `);
     }
@@ -925,8 +936,8 @@ router.delete('/fuel-logs/:logId', async (req, res) => {
         .input('car_id', sql.Int, car_id)
         .query(`
           UPDATE cars
-          SET last_odometer = (SELECT MAX(odometer_reading) FROM car_fuel_logs WHERE car_id = @car_id),
-              odometer_km = (SELECT MAX(odometer_reading) FROM car_fuel_logs WHERE car_id = @car_id)
+          SET last_odometer = ISNULL((SELECT MAX(v) FROM (SELECT MAX(odometer_reading) AS v FROM car_fuel_logs WHERE car_id = @car_id UNION ALL SELECT MAX(odometer_reading) AS v FROM car_maintenance_logs WHERE car_id = @car_id) t), 0),
+              odometer_km = ISNULL((SELECT MAX(v) FROM (SELECT MAX(odometer_reading) AS v FROM car_fuel_logs WHERE car_id = @car_id UNION ALL SELECT MAX(odometer_reading) AS v FROM car_maintenance_logs WHERE car_id = @car_id) t), 0)
           WHERE id = @car_id
         `);
     }
@@ -956,11 +967,15 @@ router.put('/maintenance-logs/:logId', async (req, res) => {
       SET maintenance_type = ISNULL(@mtype, maintenance_type),
           odometer_reading = ISNULL(@odo, odometer_reading),
           next_service_km = ISNULL(@nextKm, next_service_km),
-          cost = ISNULL(@cost, cost),
-          center_name = @center,
-          notes = @notes
+          cost = ISNULL(@cost, cost)
     `;
-    if (date) query += `, date = @date`;
+    if (center_name !== undefined) query += `, center_name = @center`;
+    if (notes !== undefined) query += `, notes = @notes`;
+    if (date) {
+      const d = new Date(date);
+      if (isNaN(d.getTime())) return res.status(400).json({ error: 'صيغة التاريخ غير صحيحة' });
+      query += `, date = @date`;
+    }
     query += ` WHERE id = @id; SELECT car_id FROM car_maintenance_logs WHERE id = @id;`;
 
     const reqQuery = pool.request()
@@ -968,10 +983,10 @@ router.put('/maintenance-logs/:logId', async (req, res) => {
       .input('mtype', sql.NVarChar(100), maintenance_type || null)
       .input('odo', sql.Int, isNaN(odo) ? null : odo)
       .input('nextKm', sql.Int, isNaN(nextKm) ? null : nextKm)
-      .input('cost', sql.Decimal(18, 2), isNaN(totalCost) ? null : totalCost)
-      .input('center', sql.NVarChar(255), center_name || null)
-      .input('notes', sql.NVarChar(sql.MAX), notes || null);
+      .input('cost', sql.Decimal(18, 2), isNaN(totalCost) ? null : totalCost);
 
+    if (center_name !== undefined) reqQuery.input('center', sql.NVarChar(255), center_name || null);
+    if (notes !== undefined) reqQuery.input('notes', sql.NVarChar(sql.MAX), notes || null);
     if (date) reqQuery.input('date', sql.DateTime, new Date(date));
 
     const result = await reqQuery.query(query);
@@ -982,8 +997,8 @@ router.put('/maintenance-logs/:logId', async (req, res) => {
         .input('car_id', sql.Int, carId)
         .query(`
           UPDATE cars
-          SET last_oil_change_km = (SELECT MAX(odometer_reading) FROM car_maintenance_logs WHERE car_id = @car_id),
-              next_oil_change_km = (SELECT MAX(next_service_km) FROM car_maintenance_logs WHERE car_id = @car_id)
+          SET last_oil_change_km = (SELECT MAX(odometer_reading) FROM car_maintenance_logs WHERE car_id = @car_id AND maintenance_type LIKE N'%زيت%'),
+              next_oil_change_km = (SELECT MAX(next_service_km) FROM car_maintenance_logs WHERE car_id = @car_id AND maintenance_type LIKE N'%زيت%')
           WHERE id = @car_id
         `);
     }
@@ -1022,8 +1037,8 @@ router.delete('/maintenance-logs/:logId', async (req, res) => {
         .input('car_id', sql.Int, car_id)
         .query(`
           UPDATE cars
-          SET last_oil_change_km = (SELECT MAX(odometer_reading) FROM car_maintenance_logs WHERE car_id = @car_id),
-              next_oil_change_km = (SELECT MAX(next_service_km) FROM car_maintenance_logs WHERE car_id = @car_id)
+          SET last_oil_change_km = (SELECT MAX(odometer_reading) FROM car_maintenance_logs WHERE car_id = @car_id AND maintenance_type LIKE N'%زيت%'),
+              next_oil_change_km = (SELECT MAX(next_service_km) FROM car_maintenance_logs WHERE car_id = @car_id AND maintenance_type LIKE N'%زيت%')
           WHERE id = @car_id
         `);
     }

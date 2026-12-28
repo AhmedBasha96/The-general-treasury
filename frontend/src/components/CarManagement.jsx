@@ -225,6 +225,17 @@ export default function CarManagement({ user, onCarClick, onCarAdded }) {
     }
   };
 
+  const openOilModalForCar = (c, e) => {
+    if (e) e.stopPropagation();
+    setOilCar(c);
+    setOilOdometer(String(c.last_odometer || c.odometer_km || ''));
+    setOilInterval(String(c.oil_change_interval_km || '10000'));
+    setOilCost('');
+    setOilCenter('');
+    setOilNotes('');
+    setShowOilModal(true);
+  };
+
   const handleOpenFuelLogs = async (c, e) => {
     if (e) e.stopPropagation();
     setFuelLogsCar(c);
@@ -593,11 +604,7 @@ export default function CarManagement({ user, onCarClick, onCarAdded }) {
                     </span>
                     <button 
                       className="btn btn-xs btn-primary"
-                      onClick={() => {
-                        setOilCar(c);
-                        setOilOdometer(String(c.last_odometer || c.odometer_km || ''));
-                        setShowOilModal(true);
-                      }}
+                      onClick={(e) => openOilModalForCar(c, e)}
                     >
                       🛢️ تسجيل غيار زيت
                     </button>
@@ -844,12 +851,7 @@ export default function CarManagement({ user, onCarClick, onCarAdded }) {
                       </button>
 
                       <button 
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setOilCar(c);
-                          setOilOdometer(String(c.last_odometer || c.odometer_km || ''));
-                          setShowOilModal(true);
-                        }}
+                        onClick={(e) => openOilModalForCar(c, e)}
                         style={{ background: 'rgba(16, 185, 129, 0.15)', color: '#34d399', border: '1px solid rgba(16,185,129,0.3)', padding: '0.35rem 0.65rem', borderRadius: '8px', fontSize: '0.78rem', fontWeight: '700', cursor: 'pointer' }}
                         title="تسجيل تغيير زيت جديد للمحرك"
                       >
@@ -942,7 +944,10 @@ export default function CarManagement({ user, onCarClick, onCarAdded }) {
                   </div>
                   <div>
                     <label style={{ fontSize: '0.75rem', color: '#94a3b8' }}>عدد اللترات:</label>
-                    <input type="number" step="0.1" className="form-input" value={editFuelLiters} onChange={e=>setEditFuelLiters(e.target.value)} required />
+                    <input type="number" step="0.1" className="form-input" value={editFuelLiters} onChange={e=>{
+                      setEditFuelLiters(e.target.value);
+                      if (editFuelPrice && e.target.value) setEditFuelCost(parseFloat(e.target.value) * parseFloat(editFuelPrice));
+                    }} required />
                   </div>
                   <div>
                     <label style={{ fontSize: '0.75rem', color: '#94a3b8' }}>نوع الوقود:</label>
@@ -1082,10 +1087,25 @@ export default function CarManagement({ user, onCarClick, onCarAdded }) {
 
             {/* Oil Progress Bar Card Header */}
             {(() => {
+              const hasOilHistory = Boolean(maintLogsCar.last_oil_change_km !== null && maintLogsCar.last_oil_change_km !== undefined && maintLogsCar.next_oil_change_km);
               const currentOdo = maintLogsCar.last_odometer || maintLogsCar.odometer_km || 0;
-              const lastOilKm = maintLogsCar.last_oil_change_km || currentOdo;
               const interval = maintLogsCar.oil_change_interval_km || 10000;
-              const nextOilKm = maintLogsCar.next_oil_change_km || (lastOilKm + interval);
+
+              if (!hasOilHistory) {
+                return (
+                  <div style={{ background: 'rgba(59,130,246,0.12)', border: '1px solid #3b82f6', borderRadius: '16px', padding: '1rem', margin: '1rem 0', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <div style={{ fontWeight: '800', color: '#93c5fd' }}>
+                      ℹ️ لم يُسجّل غيار زيت لهذه السيارة بعد (كل {interval.toLocaleString()} كم)
+                    </div>
+                    <div style={{ fontSize: '0.85rem', color: '#cbd5e1' }}>
+                      العداد الحالي: <strong>{currentOdo.toLocaleString()} كم</strong>
+                    </div>
+                  </div>
+                );
+              }
+
+              const lastOilKm = maintLogsCar.last_oil_change_km;
+              const nextOilKm = maintLogsCar.next_oil_change_km;
               const remaining = nextOilKm - currentOdo;
               const isOverdue = remaining <= 0;
               const progressPct = Math.min(100, Math.max(0, ((currentOdo - lastOilKm) / interval) * 100));

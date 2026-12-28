@@ -18,6 +18,7 @@ app.use('/uploads', express.static(path.join(__dirname, 'uploads'), {
 }));
 app.use(express.json({ limit: '5mb' }));
 app.use(express.urlencoded({ limit: '5mb', extended: true }));
+app.use(express.text({ type: 'text/plain', limit: '5mb' }));
 
 // Direct Download Route for ZKTeco MB20 Sync Tool
 app.get('/api/download-sync-tool', (req, res) => {
@@ -39,7 +40,8 @@ const transfersRouter = require('./routes/transfers');
 app.use('/api/transfers', transfersRouter);
 const attendanceRouter = require('./routes/attendance');
 app.use('/api/attendance', attendanceRouter);
-app.use('/iclock', attendanceRouter);
+app.get('/iclock/cdata', attendanceRouter.handleAdmsHandshake);
+app.post('/iclock/cdata', attendanceRouter.handleAdmsPush);
 
 // POST /api/auth/login
 app.post('/api/auth/login', async (req, res) => {
@@ -47,15 +49,15 @@ app.post('/api/auth/login', async (req, res) => {
   if (!username || !password) {
     return res.status(400).json({ error: 'اسم المستخدم وكلمة المرور مطلوبان' });
   }
-  
+
   try {
     const pool = getPool();
-    
+
     // First, check if the username corresponds to a representative code
     const repResult = await pool.request()
       .input('username', sql.VarChar, username.trim())
       .query('SELECT * FROM representatives WHERE UPPER(code) = UPPER(@username)');
-      
+
     if (repResult.recordset.length > 0) {
       const rep = repResult.recordset[0];
       if (!rep.password) {
@@ -73,22 +75,22 @@ app.post('/api/auth/login', async (req, res) => {
         assigned_agency_id: rep.agency_id
       });
     }
-    
+
     // Fallback to checking the users table
     const userResult = await pool.request()
       .input('username', sql.VarChar, username.trim())
       .query('SELECT * FROM users WHERE UPPER(username) = UPPER(@username)');
-      
+
     if (userResult.recordset.length === 0) {
       return res.status(401).json({ error: 'اسم المستخدم أو كلمة المرور غير صحيحة' });
     }
-    
+
     const user = userResult.recordset[0];
     const isPasswordValid = bcrypt.compareSync(password, user.password);
     if (!isPasswordValid) {
       return res.status(401).json({ error: 'اسم المستخدم أو كلمة المرور غير صحيحة' });
     }
-    
+
     res.json({
       id: user.id,
       username: user.username,
@@ -125,21 +127,21 @@ app.post('/api/users', async (req, res) => {
   if (!username || !password || !role) {
     return res.status(400).json({ error: 'اسم المستخدم، كلمة المرور، والدور مطلوبون' });
   }
-  
+
   try {
     const pool = getPool();
-    
+
     // Check if username exists
     const checkUser = await pool.request()
       .input('username', sql.VarChar, username)
       .query('SELECT id FROM users WHERE username = @username');
-      
+
     if (checkUser.recordset.length > 0) {
       return res.status(400).json({ error: 'اسم المستخدم مسجل مسبقاً' });
     }
-    
+
     const hashedPassword = bcrypt.hashSync(password, 10);
-    
+
     await pool.request()
       .input('username', sql.VarChar, username)
       .input('password', sql.VarChar, hashedPassword)
@@ -149,7 +151,7 @@ app.post('/api/users', async (req, res) => {
         INSERT INTO users (username, password, role, assigned_agency_id)
         VALUES (@username, @password, @role, @assigned_agency_id)
       `);
-      
+
     res.status(201).json({ message: 'تم إضافة المستخدم بنجاح' });
   } catch (error) {
     console.error('Error creating user:', error);
@@ -161,45 +163,45 @@ app.post('/api/users', async (req, res) => {
 app.put('/api/users/:id', async (req, res) => {
   const userId = req.params.id;
   const { username, password, role, assigned_agency_id } = req.body;
-  
+
   if (!username || !role) {
     return res.status(400).json({ error: 'اسم المستخدم والدور مطلوبان' });
   }
-  
+
   try {
     const pool = getPool();
-    
+
     // Check if username exists on another user
     const checkUser = await pool.request()
       .input('userId', sql.Int, userId)
       .input('username', sql.VarChar, username)
       .query('SELECT id FROM users WHERE username = @username AND id <> @userId');
-      
+
     if (checkUser.recordset.length > 0) {
       return res.status(400).json({ error: 'اسم المستخدم مسجل مسبقاً لمستخدم آخر' });
     }
-    
+
     let query = `
       UPDATE users 
       SET username = @username, 
           role = @role, 
           assigned_agency_id = @assigned_agency_id
     `;
-    
+
     const request = pool.request()
       .input('userId', sql.Int, userId)
       .input('username', sql.VarChar, username)
       .input('role', sql.VarChar, role)
       .input('assigned_agency_id', sql.Int, assigned_agency_id || null);
-      
+
     if (password && password.trim() !== '') {
       const hashedPassword = bcrypt.hashSync(password, 10);
       query += `, password = @password `;
       request.input('password', sql.VarChar, hashedPassword);
     }
-    
+
     query += ` WHERE id = @userId `;
-    
+
     await request.query(query);
     res.json({ message: 'تم تعديل بيانات المستخدم بنجاح' });
   } catch (error) {
@@ -251,7 +253,7 @@ async function getSafeInitialBalance(txOrPool) {
 async function getSafeCashBalance(txOrPool, excludeTxId = null) {
   const reqCash = txOrPool.request();
   const reqWd = txOrPool.request();
-  
+
   let excludeClause = '';
   if (excludeTxId) {
     reqCash.input('excludeTxId', sql.Int, excludeTxId);
@@ -406,9 +408,9 @@ app.get('/api/audit-logs', async (req, res) => {
       for (const tx of txs.recordset) {
         const actionName = tx.type === 'deposit' ? 'إيداع نقدية (وارد)'
           : tx.type === 'withdrawal' ? 'صرف نقدية (منصرف)'
-          : tx.type === 'company_transfer' ? 'تحويل شركة'
-          : 'تسوية فئات (فك)';
-        
+            : tx.type === 'company_transfer' ? 'تحويل شركة'
+              : 'تسوية فئات (فك)';
+
         const details = [
           `المبلغ: ${Number(tx.amount).toLocaleString('ar-EG')} ج.م`,
           tx.rep_name ? `المندوب: ${tx.rep_name}` : '',
@@ -879,16 +881,16 @@ app.post('/api/loans/installments/:id/pay', async (req, res) => {
 
     let createdTransactionId = null;
     const instAmount = Number(inst.amount);
-    const txNotes = notes 
-      ? `سداد قسط قرض: ${inst.loan_title} (قسط #${inst.installment_number}) - ${notes}` 
+    const txNotes = notes
+      ? `سداد قسط قرض: ${inst.loan_title} (قسط #${inst.installment_number}) - ${notes}`
       : `سداد قسط قرض: ${inst.loan_title} (قسط #${inst.installment_number})`;
 
     if (payment_method === 'cash') {
       // 1. Check Cash Safe Balance
       const currentSafeBalance = await getSafeCashBalance(pool);
       if (currentSafeBalance < instAmount) {
-        return res.status(400).json({ 
-          error: `رصيد الخزينة الرئيسية غير كافٍ لسداد القسط. الرصيد الحالي: ${currentSafeBalance.toLocaleString('ar-EG')} ج.م` 
+        return res.status(400).json({
+          error: `رصيد الخزينة الرئيسية غير كافٍ لسداد القسط. الرصيد الحالي: ${currentSafeBalance.toLocaleString('ar-EG')} ج.م`
         });
       }
 
@@ -974,12 +976,12 @@ app.post('/api/loans/installments/:id/pay', async (req, res) => {
 
     logAuditLog(req, 'تسجيل سداد قسط قرض', 'loan_installment', parseInt(installmentId), { loan_title: inst.loan_title, amount: instAmount, payment_method });
 
-    res.json({ 
-      message: payment_method === 'cash' 
+    res.json({
+      message: payment_method === 'cash'
         ? 'تم تسجيل السداد بنجاح وخصم قيمة القسط من الخزينة الرئيسية'
         : payment_method === 'bank'
-        ? 'تم تسجيل السداد بنجاح وخصم قيمة القسط من الحساب البنكي'
-        : 'تم تسجيل السداد بنجاح كإشعارات ومتابعة فقط (بدون خصم من الخزينة أو البنوك)',
+          ? 'تم تسجيل السداد بنجاح وخصم قيمة القسط من الحساب البنكي'
+          : 'تم تسجيل السداد بنجاح كإشعارات ومتابعة فقط (بدون خصم من الخزينة أو البنوك)',
       transactionId: createdTransactionId
     });
   } catch (error) {
@@ -1114,10 +1116,10 @@ app.delete('/api/loans/:id', async (req, res) => {
 app.get('/api/dashboard', async (req, res) => {
   const userRole = req.headers['x-user-role'];
   const userAgencyId = parseInt(req.headers['x-user-agency-id']);
-  
+
   try {
     const pool = getPool();
-    
+
     // Helper to generate a pool request with agencyId parameter if user is an accountant
     const createFilteredRequest = () => {
       const r = pool.request();
@@ -1129,7 +1131,7 @@ app.get('/api/dashboard', async (req, res) => {
 
     let agencyJoin = ' LEFT JOIN representatives r ON t.rep_id = r.id ';
     let agencyFilter = '';
-    
+
     if (userRole === 'accountant' && !isNaN(userAgencyId)) {
       agencyFilter = ' AND (r.agency_id = @agencyId OR t.agency_id = @agencyId) ';
     }
@@ -1153,7 +1155,7 @@ app.get('/api/dashboard', async (req, res) => {
         AND (t.status IN ('approved', 'disbursed') OR t.status IS NULL)
         ${agencyFilter}
     `);
-    
+
     // Total withdrawals (from physical safe) including cash company transfers (excluding direct bank expenses)
     const withdrawalsResult = await createFilteredRequest().query(`
       SELECT ISNULL(SUM(t.amount), 0) AS total 
@@ -1166,22 +1168,22 @@ app.get('/api/dashboard', async (req, res) => {
       )
       ${agencyFilter}
     `);
-    
+
     const { safeInitialBalance, initialDenoms, safeInitialBalanceSet } = await getSafeInitialData(pool);
-    
+
     const cashDeposits = Number(cashDepositsResult.recordset[0].total);
     const bankTransferTotal = Number(bankTransferResult.recordset[0].total);
     const totalWithdrawals = Number(withdrawalsResult.recordset[0].total);
     const totalDeposits = cashDeposits + bankTransferTotal;
     const cashSafeBalance = safeInitialBalance + cashDeposits - totalWithdrawals;
-    
+
     // Reps count
     let repsQuery = 'SELECT COUNT(*) AS count FROM representatives';
     if (userRole === 'accountant' && !isNaN(userAgencyId)) {
       repsQuery = 'SELECT COUNT(*) AS count FROM representatives WHERE agency_id = @agencyId';
     }
     const repsCountResult = await createFilteredRequest().query(repsQuery);
-    
+
     // Recent transactions (top 10)
     const recentTxResult = await createFilteredRequest().query(`
       SELECT TOP 10 
@@ -1239,8 +1241,8 @@ app.get('/api/dashboard', async (req, res) => {
       denom_5: Math.max(0, (Number(denomsResult.recordset[0].denom_5) || 0) + (initialDenoms?.denom_5 || 0)),
       denom_1: Math.max(0, (Number(denomsResult.recordset[0].denom_1) || 0) + (initialDenoms?.denom_1 || 0)),
     };
-    
-    const physicalDenomSum = 
+
+    const physicalDenomSum =
       (safeDenominations.denom_200 * 200) +
       (safeDenominations.denom_100 * 100) +
       (safeDenominations.denom_50 * 50) +
@@ -1252,7 +1254,7 @@ app.get('/api/dashboard', async (req, res) => {
     const netTransactionBalance = cashDeposits - totalWithdrawals;
     const auditDiscrepancy = cashSafeBalance - physicalDenomSum;
     const isAuditMatched = Math.abs(auditDiscrepancy) < 0.01;
-    
+
     res.json({
       summary: {
         totalDeposits,
@@ -1338,7 +1340,7 @@ app.get('/api/safe/audit-check', async (req, res) => {
       denom_1: Math.max(0, (Number(denomsResult.recordset[0].denom_1) || 0) + (initialDenoms?.denom_1 || 0)),
     };
 
-    const physicalDenominationsTotal = 
+    const physicalDenominationsTotal =
       (currentDenoms.denom_200 * 200) +
       (currentDenoms.denom_100 * 100) +
       (currentDenoms.denom_50 * 50) +
@@ -1445,17 +1447,17 @@ app.post('/api/safe/auto-initialize', async (req, res) => {
     const currentDenoms = {
       denom_200: Math.max(0, Number(netDenoms.denom_200) || 0),
       denom_100: Math.max(0, Number(netDenoms.denom_100) || 0),
-      denom_50:  Math.max(0, Number(netDenoms.denom_50)  || 0),
-      denom_20:  Math.max(0, Number(netDenoms.denom_20)  || 0),
-      denom_10:  Math.max(0, Number(netDenoms.denom_10)  || 0),
-      denom_5:   Math.max(0, Number(netDenoms.denom_5)   || 0),
-      denom_1:   Math.max(0, Number(netDenoms.denom_1)   || 0),
+      denom_50: Math.max(0, Number(netDenoms.denom_50) || 0),
+      denom_20: Math.max(0, Number(netDenoms.denom_20) || 0),
+      denom_10: Math.max(0, Number(netDenoms.denom_10) || 0),
+      denom_5: Math.max(0, Number(netDenoms.denom_5) || 0),
+      denom_1: Math.max(0, Number(netDenoms.denom_1) || 0),
     };
 
     const physicalTotal =
       (currentDenoms.denom_200 * 200) + (currentDenoms.denom_100 * 100) +
-      (currentDenoms.denom_50 * 50)   + (currentDenoms.denom_20 * 20)   +
-      (currentDenoms.denom_10 * 10)   + (currentDenoms.denom_5 * 5)     +
+      (currentDenoms.denom_50 * 50) + (currentDenoms.denom_20 * 20) +
+      (currentDenoms.denom_10 * 10) + (currentDenoms.denom_5 * 5) +
       (currentDenoms.denom_1 * 1);
 
     res.json({
@@ -1490,11 +1492,11 @@ app.post('/api/safe/set-initial-balance', async (req, res) => {
       { key: 'safe_initial_balance', val: String(balance) },
       { key: 'safe_initial_denom_200', val: '0' },
       { key: 'safe_initial_denom_100', val: '0' },
-      { key: 'safe_initial_denom_50',  val: '0' },
-      { key: 'safe_initial_denom_20',  val: '0' },
-      { key: 'safe_initial_denom_10',  val: '0' },
-      { key: 'safe_initial_denom_5',   val: '0' },
-      { key: 'safe_initial_denom_1',   val: '0' },
+      { key: 'safe_initial_denom_50', val: '0' },
+      { key: 'safe_initial_denom_20', val: '0' },
+      { key: 'safe_initial_denom_10', val: '0' },
+      { key: 'safe_initial_denom_5', val: '0' },
+      { key: 'safe_initial_denom_1', val: '0' },
     ];
 
     for (const k of keys) {
@@ -1549,12 +1551,12 @@ app.post('/api/safe/set-initial-balance', async (req, res) => {
 app.get('/api/agencies', async (req, res) => {
   const userRole = req.headers['x-user-role'];
   const userAgencyId = parseInt(req.headers['x-user-agency-id']);
-  
+
   try {
     const pool = getPool();
     const request = pool.request();
     let agencyFilter = '';
-    
+
     if (userRole === 'accountant' && !isNaN(userAgencyId)) {
       agencyFilter = ' WHERE a.id = @agencyId ';
       request.input('agencyId', sql.Int, userAgencyId);
@@ -1597,21 +1599,21 @@ app.post('/api/agencies', async (req, res) => {
   }
   try {
     const pool = getPool();
-    
+
     // Check if code exists
     const checkCode = await pool.request()
       .input('code', sql.VarChar, code)
       .query('SELECT id FROM agencies WHERE code = @code');
-      
+
     if (checkCode.recordset.length > 0) {
       return res.status(400).json({ error: 'كود التوكيل مسجل مسبقاً لتوكيل آخر' });
     }
-    
+
     await pool.request()
       .input('code', sql.VarChar, code)
       .input('name', sql.NVarChar, name)
       .query('INSERT INTO agencies (code, name) VALUES (@code, @name)');
-      
+
     res.status(201).json({ message: 'تم إضافة التوكيل بنجاح' });
   } catch (error) {
     console.error('Error creating agency:', error);
@@ -1624,20 +1626,20 @@ app.delete('/api/agencies/:id', async (req, res) => {
   const agencyId = req.params.id;
   try {
     const pool = getPool();
-    
+
     // Check if exists
     const checkAgency = await pool.request()
       .input('agencyId', sql.Int, agencyId)
       .query('SELECT id FROM agencies WHERE id = @agencyId');
-      
+
     if (checkAgency.recordset.length === 0) {
       return res.status(404).json({ error: 'التوكيل غير موجود' });
     }
-    
+
     await pool.request()
       .input('agencyId', sql.Int, agencyId)
       .query('DELETE FROM agencies WHERE id = @agencyId');
-      
+
     res.json({ message: 'تم حذف التوكيل بنجاح' });
   } catch (error) {
     console.error('Error deleting agency:', error);
@@ -1650,25 +1652,25 @@ app.get('/api/agencies/:id/transactions', async (req, res) => {
   const agencyId = req.params.id;
   const userRole = req.headers['x-user-role'];
   const userAgencyId = parseInt(req.headers['x-user-agency-id']);
-  
+
   if (userRole === 'accountant' && !isNaN(userAgencyId) && Number(agencyId) !== userAgencyId) {
     return res.status(403).json({ error: 'غير مسموح لك بالاطلاع على حسابات هذا التوكيل' });
   }
 
   try {
     const pool = getPool();
-    
+
     // Fetch agency details
     const agencyResult = await pool.request()
       .input('agencyId', sql.Int, agencyId)
       .query('SELECT * FROM agencies WHERE id = @agencyId');
-      
+
     if (agencyResult.recordset.length === 0) {
       return res.status(404).json({ error: 'التوكيل غير موجود' });
     }
-    
+
     const agency = agencyResult.recordset[0];
-    
+
     // Fetch transactions of all representatives belonging to this agency, and direct agency transactions
     const txResult = await pool.request()
       .input('agencyId', sql.Int, agencyId)
@@ -1686,11 +1688,11 @@ app.get('/api/agencies/:id/transactions', async (req, res) => {
         WHERE (r.agency_id = @agencyId OR t.agency_id = @agencyId) AND (t.status IS NULL OR t.status != 'rejected')
         ORDER BY t.date DESC
       `);
-      
+
     let cashDeposits = 0;
     let bankTransferDeposits = 0;
     let withdrawals = 0;
-    
+
     txResult.recordset.forEach(tx => {
       if (tx.type === 'deposit' && (tx.status === 'approved' || tx.status === 'disbursed' || tx.status === null)) {
         if (tx.payment_method === 'bank_transfer') {
@@ -1702,7 +1704,7 @@ app.get('/api/agencies/:id/transactions', async (req, res) => {
         withdrawals += Number(tx.amount);
       }
     });
-    
+
     res.json({
       agency,
       summary: {
@@ -1778,16 +1780,16 @@ app.post('/api/banks', async (req, res) => {
   const commPercent = parseFloat(commission_percent) || 0;
   try {
     const pool = getPool();
-    
+
     // Check if code exists
     const checkCode = await pool.request()
       .input('code', sql.VarChar, code)
       .query('SELECT id FROM banks WHERE code = @code');
-      
+
     if (checkCode.recordset.length > 0) {
       return res.status(400).json({ error: 'كود البنك مسجل مسبقاً لبنك آخر' });
     }
-    
+
     await pool.request()
       .input('code', sql.VarChar, code)
       .input('name', sql.NVarChar, name)
@@ -1800,7 +1802,7 @@ app.post('/api/banks', async (req, res) => {
         INSERT INTO banks (code, name, account_number, account_name, branch, initial_balance, commission_percent)
         VALUES (@code, @name, @account_number, @account_name, @branch, @initial_balance, @commission_percent)
       `);
-      
+
     res.status(201).json({ message: 'تم إضافة البنك بنجاح' });
   } catch (error) {
     console.error('Error creating bank:', error);
@@ -1813,20 +1815,20 @@ app.delete('/api/banks/:id', async (req, res) => {
   const bankId = req.params.id;
   try {
     const pool = getPool();
-    
+
     // Check if exists
     const checkBank = await pool.request()
       .input('bankId', sql.Int, bankId)
       .query('SELECT id FROM banks WHERE id = @bankId');
-      
+
     if (checkBank.recordset.length === 0) {
       return res.status(404).json({ error: 'الحساب البنكي غير موجود' });
     }
-    
+
     await pool.request()
       .input('bankId', sql.Int, bankId)
       .query('DELETE FROM banks WHERE id = @bankId');
-      
+
     res.json({ message: 'تم حذف الحساب البنكي بنجاح' });
   } catch (error) {
     console.error('Error deleting bank:', error);
@@ -1838,7 +1840,7 @@ app.delete('/api/banks/:id', async (req, res) => {
 app.post('/api/banks/initial-balances', async (req, res) => {
   const { balances } = req.body; // Map of { bankId: initial_balance }
   const userRole = req.headers['x-user-role'];
-  
+
   if (userRole !== 'manager') {
     return res.status(403).json({ error: 'غير مصرح لك بتعديل الأرصدة الافتتاحية' });
   }
@@ -1856,7 +1858,7 @@ app.post('/api/banks/initial-balances', async (req, res) => {
       for (const [bankIdStr, balanceVal] of Object.entries(balances)) {
         const bankId = parseInt(bankIdStr);
         const initBal = parseFloat(balanceVal) || 0;
-        
+
         if (isNaN(bankId) || initBal < 0) continue;
 
         await transaction.request()
@@ -1883,9 +1885,9 @@ async function getCalculatedBankBalance(txContext, bankId, excludeTxId = null) {
     .input('bankId', sql.Int, bankId)
     .query('SELECT initial_balance FROM banks WHERE id = @bankId');
   if (bankRes.recordset.length === 0) return 0;
-  
+
   const initialBal = Number(bankRes.recordset[0].initial_balance) || 0;
-  
+
   const txResult = await txContext.request()
     .input('bankId', sql.Int, bankId)
     .query(`
@@ -1893,13 +1895,13 @@ async function getCalculatedBankBalance(txContext, bankId, excludeTxId = null) {
       FROM transactions WITH (UPDLOCK)
       WHERE (bank_id = @bankId OR to_bank_id = @bankId) AND (status IS NULL OR status != 'rejected')
     `);
-    
+
   let totalDeposits = 0;
   let totalWithdrawals = 0;
-  
+
   txResult.recordset.forEach(tx => {
     if (excludeTxId && Number(tx.id) === Number(excludeTxId)) return;
-    
+
     if (tx.type === 'bank_transfer' && (tx.status === 'approved' || tx.status === 'disbursed' || tx.status === null)) {
       if (Number(tx.to_bank_id) === Number(bankId)) {
         totalDeposits += Number(tx.amount);
@@ -1925,7 +1927,7 @@ async function getCalculatedBankBalance(txContext, bankId, excludeTxId = null) {
       totalWithdrawals += Number(tx.amount);
     }
   });
-  
+
   return initialBal + totalDeposits - totalWithdrawals;
 }
 
@@ -1934,18 +1936,18 @@ app.get('/api/banks/:id/transactions', async (req, res) => {
   const bankId = req.params.id;
   try {
     const pool = getPool();
-    
+
     // Fetch bank details
     const bankResult = await pool.request()
       .input('bankId', sql.Int, bankId)
       .query('SELECT * FROM banks WHERE id = @bankId');
-      
+
     if (bankResult.recordset.length === 0) {
       return res.status(404).json({ error: 'الحساب البنكي غير موجود' });
     }
-    
+
     const bank = bankResult.recordset[0];
-    
+
     // Fetch transactions mapped to this bank
     const txResult = await pool.request()
       .input('bankId', sql.Int, bankId)
@@ -1968,11 +1970,11 @@ app.get('/api/banks/:id/transactions', async (req, res) => {
         WHERE (t.bank_id = @bankId OR t.to_bank_id = @bankId) AND (t.status IS NULL OR t.status != 'rejected')
         ORDER BY t.date DESC
       `);
-      
+
     // Calculate total bank deposits and withdrawals with correct logic
     let totalDeposits = 0; // inflows to bank (withdrawals from safe + bank_transfer deposits)
     let totalWithdrawals = 0; // outflows from bank (cash deposits coming from bank + transfers to companies)
-    
+
     txResult.recordset.forEach(tx => {
       if (tx.type === 'bank_transfer' && (tx.status === 'approved' || tx.status === 'disbursed' || tx.status === null)) {
         if (Number(tx.to_bank_id) === Number(bankId)) {
@@ -1999,7 +2001,7 @@ app.get('/api/banks/:id/transactions', async (req, res) => {
         totalWithdrawals += Number(tx.amount);
       }
     });
-    
+
     res.json({
       bank,
       summary: {
@@ -2048,14 +2050,14 @@ app.post('/api/companies', async (req, res) => {
 
   try {
     const pool = getPool();
-    
+
     // Auto-generate code if not provided
     if (!companyCode) {
       const countResult = await pool.request().query('SELECT COUNT(*) AS total FROM companies');
       const total = countResult.recordset[0].total;
       let nextNum = total + 1;
       let generatedCode = `COM-${String(nextNum).padStart(4, '0')}`;
-      
+
       // Ensure uniqueness
       let codeExists = true;
       while (codeExists) {
@@ -2075,12 +2077,12 @@ app.post('/api/companies', async (req, res) => {
       const checkCode = await pool.request()
         .input('code', sql.VarChar, companyCode)
         .query('SELECT id FROM companies WHERE code = @code');
-        
+
       if (checkCode.recordset.length > 0) {
         return res.status(400).json({ error: 'كود الشركة مسجل مسبقاً لشركة أخرى' });
       }
     }
-    
+
     await pool.request()
       .input('code', sql.VarChar, companyCode)
       .input('name', sql.NVarChar, name)
@@ -2090,7 +2092,7 @@ app.post('/api/companies', async (req, res) => {
         INSERT INTO companies (code, name, bank_account_number, bank_name)
         VALUES (@code, @name, @bank_account_number, @bank_name)
       `);
-      
+
     res.status(201).json({ message: 'تم إضافة الشركة بنجاح', code: companyCode });
   } catch (error) {
     console.error('Error creating company:', error);
@@ -2103,29 +2105,29 @@ app.delete('/api/companies/:id', async (req, res) => {
   const companyId = req.params.id;
   try {
     const pool = getPool();
-    
+
     // Check if company exists
     const checkCompany = await pool.request()
       .input('companyId', sql.Int, companyId)
       .query('SELECT id FROM companies WHERE id = @companyId');
-      
+
     if (checkCompany.recordset.length === 0) {
       return res.status(404).json({ error: 'الشركة غير موجودة' });
     }
-    
+
     // Check if there are transactions associated with this company
     const checkTx = await pool.request()
       .input('companyId', sql.Int, companyId)
       .query('SELECT TOP 1 id FROM transactions WHERE company_id = @companyId');
-      
+
     if (checkTx.recordset.length > 0) {
       return res.status(400).json({ error: 'لا يمكن حذف الشركة لوجود معاملات مالية مرتبطة بها' });
     }
-    
+
     await pool.request()
       .input('companyId', sql.Int, companyId)
       .query('DELETE FROM companies WHERE id = @companyId');
-      
+
     res.json({ message: 'تم حذف الشركة بنجاح' });
   } catch (error) {
     console.error('Error deleting company:', error);
@@ -2138,18 +2140,18 @@ app.get('/api/companies/:id/transactions', async (req, res) => {
   const companyId = req.params.id;
   try {
     const pool = getPool();
-    
+
     // Fetch company details
     const companyResult = await pool.request()
       .input('companyId', sql.Int, companyId)
       .query('SELECT * FROM companies WHERE id = @companyId');
-      
+
     if (companyResult.recordset.length === 0) {
       return res.status(404).json({ error: 'الشركة غير موجودة' });
     }
-    
+
     const company = companyResult.recordset[0];
-    
+
     // Fetch transactions mapped to this company
     const txResult = await pool.request()
       .input('companyId', sql.Int, companyId)
@@ -2164,7 +2166,7 @@ app.get('/api/companies/:id/transactions', async (req, res) => {
         WHERE t.company_id = @companyId AND (t.status = 'approved' OR t.status = 'disbursed' OR t.status IS NULL)
         ORDER BY t.date DESC
       `);
-      
+
     res.json({
       company,
       summary: {
@@ -2208,16 +2210,16 @@ app.post('/api/supervisors', async (req, res) => {
   }
   try {
     const pool = getPool();
-    
+
     // Check if code exists
     const checkCode = await pool.request()
       .input('code', sql.VarChar, code)
       .query('SELECT id FROM supervisors WHERE code = @code');
-      
+
     if (checkCode.recordset.length > 0) {
       return res.status(400).json({ error: 'كود المشرف مسجل مسبقاً لمشرف آخر' });
     }
-    
+
     // Use a transaction to ensure atomic insert in both supervisors and representatives tables
     const transaction = new sql.Transaction(pool);
     await transaction.begin();
@@ -2226,14 +2228,14 @@ app.post('/api/supervisors', async (req, res) => {
         .input('code', sql.VarChar, code)
         .input('name', sql.NVarChar, name)
         .query('INSERT INTO supervisors (code, name) VALUES (@code, @name); SELECT SCOPE_IDENTITY() as id;');
-        
+
       const supervisorId = result.recordset[0].id;
-      
+
       // Auto-create a financial representative account if code doesn't exist in representatives
       const checkRepCode = await transaction.request()
         .input('code', sql.VarChar, code)
         .query('SELECT id FROM representatives WHERE code = @code');
-        
+
       if (checkRepCode.recordset.length === 0) {
         await transaction.request()
           .input('code', sql.VarChar, code)
@@ -2244,7 +2246,7 @@ app.post('/api/supervisors', async (req, res) => {
             VALUES (@code, @name, 'retail', 'supervisor_staff', @supervisor_id)
           `);
       }
-      
+
       await transaction.commit();
       res.status(201).json({ message: 'تم إضافة المشرف وحسابه المالي بنجاح' });
     } catch (err) {
@@ -2262,20 +2264,20 @@ app.delete('/api/supervisors/:id', async (req, res) => {
   const supervisorId = req.params.id;
   try {
     const pool = getPool();
-    
+
     // Check if exists
     const checkSup = await pool.request()
       .input('supervisorId', sql.Int, supervisorId)
       .query('SELECT id FROM supervisors WHERE id = @supervisorId');
-      
+
     if (checkSup.recordset.length === 0) {
       return res.status(404).json({ error: 'المشرف غير موجود' });
     }
-    
+
     await pool.request()
       .input('supervisorId', sql.Int, supervisorId)
       .query('DELETE FROM supervisors WHERE id = @supervisorId');
-      
+
     res.json({ message: 'تم حذف المشرف بنجاح' });
   } catch (error) {
     console.error('Error deleting supervisor:', error);
@@ -2287,7 +2289,7 @@ app.delete('/api/supervisors/:id', async (req, res) => {
 app.put('/api/supervisors/:id', async (req, res) => {
   const supervisorId = req.params.id;
   const { name } = req.body;
-  
+
   if (!name || name.trim() === '') {
     return res.status(400).json({ error: 'اسم المشرف مطلوب' });
   }
@@ -2297,7 +2299,7 @@ app.put('/api/supervisors/:id', async (req, res) => {
     const checkSup = await pool.request()
       .input('supervisorId', sql.Int, supervisorId)
       .query('SELECT id, code FROM supervisors WHERE id = @supervisorId');
-      
+
     if (checkSup.recordset.length === 0) {
       return res.status(404).json({ error: 'المشرف غير موجود' });
     }
@@ -2321,7 +2323,7 @@ app.put('/api/supervisors/:id', async (req, res) => {
         SET name = @name
         WHERE code = @code OR (supervisor_id = @supervisorId AND classification = 'supervisor_staff')
       `);
-      
+
     res.json({ message: 'تم تحديث بيانات المشرف بنجاح' });
   } catch (error) {
     console.error('Error updating supervisor:', error);
@@ -2334,24 +2336,24 @@ app.get('/api/supervisors/:id/reps', async (req, res) => {
   const supervisorId = req.params.id;
   const userRole = req.headers['x-user-role'];
   const userAgencyId = parseInt(req.headers['x-user-agency-id']);
-  
+
   try {
     const pool = getPool();
-    
+
     // Fetch supervisor details
     const supResult = await pool.request()
       .input('supervisorId', sql.Int, supervisorId)
       .query('SELECT * FROM supervisors WHERE id = @supervisorId');
-      
+
     if (supResult.recordset.length === 0) {
       return res.status(404).json({ error: 'المشرف غير موجود' });
     }
-    
+
     const supervisor = supResult.recordset[0];
-    
+
     let agencyFilter = '';
     const request = pool.request().input('supervisorId', sql.Int, supervisorId);
-    
+
     if (userRole === 'accountant' && !isNaN(userAgencyId)) {
       agencyFilter = ' AND r.agency_id = @agencyId ';
       request.input('agencyId', sql.Int, userAgencyId);
@@ -2376,7 +2378,7 @@ app.get('/api/supervisors/:id/reps', async (req, res) => {
       GROUP BY r.id, r.code, r.name, r.phone, r.type, a.name, a.code
       ORDER BY r.name
     `);
-      
+
     res.json({
       supervisor,
       representatives: repsResult.recordset
@@ -2391,12 +2393,12 @@ app.get('/api/supervisors/:id/reps', async (req, res) => {
 const handleGetReps = async (req, res) => {
   const userRole = req.headers['x-user-role'];
   const userAgencyId = parseInt(req.headers['x-user-agency-id']);
-  
+
   try {
     const pool = getPool();
     const request = pool.request();
     let agencyFilter = ' WHERE 1=1 ';
-    
+
     if (userRole === 'accountant' && !isNaN(userAgencyId)) {
       agencyFilter = ' WHERE r.agency_id = @agencyId ';
       request.input('agencyId', sql.Int, userAgencyId);
@@ -2433,14 +2435,14 @@ app.get('/api/representatives', handleGetReps);
 // 3. POST /api/reps (Add new representative mapped to agency & work zone)
 app.post('/api/reps', async (req, res) => {
   const { code, name, phone, type, classification, agency_id, supervisor_id, assigned_work_zone_id, allow_multi_location, password } = req.body;
-  
+
   const repClassification = classification || 'retail_rep';
   const isRep = (repClassification === 'retail_rep' || repClassification === 'wholesale_rep');
 
   if (!code || !name) {
     return res.status(400).json({ error: 'كود الموظف واسمه مطلوبان' });
   }
-  
+
   if (isRep && !agency_id) {
     return res.status(400).json({ error: 'التوكيل مطلوب للمناديب' });
   }
@@ -2449,10 +2451,10 @@ app.post('/api/reps', async (req, res) => {
   if (isRep && repType !== 'retail' && repType !== 'wholesale') {
     return res.status(400).json({ error: 'نوع المندوب غير صالح' });
   }
-  
+
   try {
     const pool = getPool();
-    
+
     // Verify agency exists if provided
     if (agency_id) {
       const checkAgency = await pool.request()
@@ -2477,17 +2479,17 @@ app.post('/api/reps', async (req, res) => {
     const checkCode = await pool.request()
       .input('code', sql.VarChar, code)
       .query('SELECT id FROM representatives WHERE code = @code');
-      
+
     if (checkCode.recordset.length > 0) {
       return res.status(400).json({ error: 'كود الموظف/المندوب مسجل مسبقاً لشخص آخر' });
     }
-    
+
     // Hash password if provided
     let hashedPassword = null;
     if (password && password.trim() !== '') {
       hashedPassword = bcrypt.hashSync(password, 10);
     }
-    
+
     const zoneId = assigned_work_zone_id ? parseInt(assigned_work_zone_id) : null;
     const isMultiLoc = (allow_multi_location || repClassification === 'driver' || repClassification === 'retail_rep' || repClassification === 'wholesale_rep') ? 1 : 0;
     const repAgencyId = (agency_id && agency_id !== '') ? parseInt(agency_id) : null;
@@ -2508,7 +2510,7 @@ app.post('/api/reps', async (req, res) => {
         INSERT INTO representatives (code, name, phone, type, classification, agency_id, supervisor_id, assigned_work_zone_id, allow_multi_location, password)
         VALUES (@code, @name, @phone, @type, @classification, @agency_id, @supervisor_id, @assigned_work_zone_id, @allow_multi_location, @password)
       `);
-      
+
     res.status(201).json({ message: 'تم إضافة الموظف/المندوب بنجاح' });
   } catch (error) {
     console.error('Error creating representative:', error);
@@ -2520,7 +2522,7 @@ app.post('/api/reps', async (req, res) => {
 app.put('/api/reps/:id', async (req, res) => {
   const repId = req.params.id;
   const { name, phone, agency_id, supervisor_id, assigned_work_zone_id, allow_multi_location, classification, type } = req.body;
-  
+
   try {
     const pool = getPool();
     const zoneId = assigned_work_zone_id ? parseInt(assigned_work_zone_id) : null;
@@ -2577,34 +2579,34 @@ app.put('/api/reps/:id/password', async (req, res) => {
   const repId = req.params.id;
   const { password } = req.body;
   const userRole = req.headers['x-user-role'];
-  
+
   if (userRole !== 'manager') {
     return res.status(403).json({ error: 'غير مسموح لغير المدراء بتعديل كلمة المرور للمناديب' });
   }
-  
+
   if (!password || password.trim() === '') {
     return res.status(400).json({ error: 'كلمة المرور مطلوبة' });
   }
-  
+
   try {
     const pool = getPool();
-    
+
     // Verify representative exists
     const checkRep = await pool.request()
       .input('repId', sql.Int, repId)
       .query('SELECT id FROM representatives WHERE id = @repId');
-      
+
     if (checkRep.recordset.length === 0) {
       return res.status(404).json({ error: 'المندوب غير موجود' });
     }
-    
+
     const hashedPassword = bcrypt.hashSync(password, 10);
-    
+
     await pool.request()
       .input('repId', sql.Int, repId)
       .input('password', sql.VarChar, hashedPassword)
       .query('UPDATE representatives SET password = @password WHERE id = @repId');
-      
+
     res.json({ message: 'تم تحديث كلمة المرور للمندوب بنجاح' });
   } catch (error) {
     console.error('Error updating representative password:', error);
@@ -2617,21 +2619,21 @@ app.delete('/api/reps/:id', async (req, res) => {
   const repId = req.params.id;
   try {
     const pool = getPool();
-    
+
     // Verify representative exists
     const checkRep = await pool.request()
       .input('repId', sql.Int, repId)
       .query('SELECT id FROM representatives WHERE id = @repId');
-      
+
     if (checkRep.recordset.length === 0) {
       return res.status(404).json({ error: 'المندوب غير موجود' });
     }
-    
+
     // Delete representative
     await pool.request()
       .input('repId', sql.Int, repId)
       .query('DELETE FROM representatives WHERE id = @repId');
-      
+
     res.json({ message: 'تم حذف المندوب بنجاح' });
   } catch (error) {
     console.error('Error deleting representative:', error);
@@ -2644,7 +2646,7 @@ app.get('/api/reps/:id/transactions', async (req, res) => {
   const repId = req.params.id;
   const userRole = req.headers['x-user-role'];
   const userAgencyId = parseInt(req.headers['x-user-agency-id']);
-  
+
   // Period filtering parameters
   const period = req.query.period; // 'current_month' (default for rep), 'all', 'custom'
   const monthParam = req.query.month;
@@ -2652,18 +2654,18 @@ app.get('/api/reps/:id/transactions', async (req, res) => {
 
   try {
     const pool = getPool();
-    
+
     // Check if representative belongs to accountant's assigned agency
     if (userRole === 'accountant' && !isNaN(userAgencyId)) {
       const repAgencyCheck = await pool.request()
         .input('repId', sql.Int, repId)
         .query('SELECT agency_id FROM representatives WHERE id = @repId');
-        
+
       if (repAgencyCheck.recordset.length === 0 || repAgencyCheck.recordset[0].agency_id !== userAgencyId) {
         return res.status(403).json({ error: 'غير مسموح لك بالاطلاع على حسابات مندوب من توكيل آخر' });
       }
     }
-    
+
     // Fetch representative details with agency and supervisor
     const repResult = await pool.request()
       .input('repId', sql.Int, repId)
@@ -2676,11 +2678,11 @@ app.get('/api/reps/:id/transactions', async (req, res) => {
         LEFT JOIN supervisors s ON r.supervisor_id = s.id
         WHERE r.id = @repId
       `);
-      
+
     if (repResult.recordset.length === 0) {
       return res.status(404).json({ error: 'المندوب غير موجود' });
     }
-    
+
     const rep = repResult.recordset[0];
 
     // Determine if filtering by date period
@@ -2713,7 +2715,7 @@ app.get('/api/reps/:id/transactions', async (req, res) => {
       txRequest.input('startDate', sql.VarChar, startDate);
       txRequest.input('endDate', sql.VarChar, endDate);
     }
-    
+
     const txResult = await txRequest.query(`
       SELECT t.id, t.type, t.amount, t.date, t.notes, t.receipt_image, t.payment_method, t.withdrawal_sub_type, t.status,
              b.name AS bank_name,
@@ -2731,7 +2733,7 @@ app.get('/api/reps/:id/transactions', async (req, res) => {
     let cashDeposits = 0;
     let bankTransferDeposits = 0;
     let totalDisbursed = 0; // Money paid to the rep (salary, loan, etc.) — tracked separately
-    
+
     txResult.recordset.forEach(tx => {
       if (tx.type === 'deposit' && (tx.status === 'approved' || tx.status === 'disbursed' || tx.status === null)) {
         if (tx.payment_method === 'bank_transfer') {
@@ -2745,7 +2747,7 @@ app.get('/api/reps/:id/transactions', async (req, res) => {
         totalDisbursed += Number(tx.amount);
       }
     });
-    
+
     const totalDeposits = cashDeposits + bankTransferDeposits;
     // Balance = total revenue deposited by the rep (withdrawals are NOT deducted)
     const balance = totalDeposits;
@@ -2786,7 +2788,7 @@ app.get('/api/reports/daily', async (req, res) => {
 
   try {
     const pool = getPool();
-    
+
     // 1. Fetch safe initial balance using unified helper
     const { safeInitialBalance } = await getSafeInitialData(pool);
 
@@ -2834,7 +2836,7 @@ app.get('/api/reports/daily', async (req, res) => {
 
     // 4. Fetch list of banks and compute their opening and closing balances for this period using unified logic
     const banksList = await pool.request().query('SELECT id, name, code, initial_balance, account_number FROM banks ORDER BY name');
-    
+
     const banksSummary = [];
     for (const bank of banksList.recordset) {
       // Fetch all transactions for this bank up to endDate
@@ -2916,7 +2918,7 @@ app.get('/api/reports/daily', async (req, res) => {
       .filter(t => t.type === 'deposit' && (t.payment_method === 'cash' || t.payment_method === null) && (t.status === 'approved' || t.status === 'disbursed' || t.status === null))
       .reduce((sum, t) => sum + Number(t.amount), 0);
     const dayCashWithdrawals = dayTransactions.recordset
-      .filter(t => 
+      .filter(t =>
         (t.type === 'withdrawal' && (!t.bank_id || t.payment_method === 'cash' || t.payment_method === null || t.withdrawal_sub_type === 'bank_deposit') && (t.status === 'disbursed' || t.status === null))
         || (t.type === 'company_transfer' && (!t.bank_id || t.payment_method === 'cash' || t.payment_method === null) && (t.status === 'approved' || t.status === 'disbursed' || t.status === null))
       )
@@ -2950,7 +2952,7 @@ app.get('/api/transactions', async (req, res) => {
   const { type, rep_id, bank_id, start_date, end_date, withdrawal_sub_type, status } = req.query;
   const userRole = req.headers['x-user-role'];
   const userAgencyId = parseInt(req.headers['x-user-agency-id']);
-  
+
   try {
     const pool = getPool();
     let query = `
@@ -3096,12 +3098,12 @@ app.post('/api/transactions', async (req, res) => {
     }
 
     // 1. If targetRepId is provided, verify representative exists
-  // Additional validation: if withdrawal is car-related, ensure car_id is provided
-  if (type === 'withdrawal' && withdrawal_sub_type && withdrawal_sub_type.startsWith('car')) {
-    if (!car_id) {
-      return res.status(400).json({ error: 'يجب تحديد السيارة للمعاملات المتعلقة بالسيارة' });
+    // Additional validation: if withdrawal is car-related, ensure car_id is provided
+    if (type === 'withdrawal' && withdrawal_sub_type && withdrawal_sub_type.startsWith('car')) {
+      if (!car_id) {
+        return res.status(400).json({ error: 'يجب تحديد السيارة للمعاملات المتعلقة بالسيارة' });
+      }
     }
-  }
     if (targetRepId) {
       const repCheck = await pool.request()
         .input('repId', sql.Int, targetRepId)
@@ -3216,6 +3218,7 @@ app.post('/api/transactions', async (req, res) => {
           .input('date', sql.DateTime, date)
           .input('notes', sql.NVarChar, notes || 'تحويل مباشر بين الحسابات البنكية')
           .input('created_by', sql.Int, isNaN(userId) ? null : userId)
+          .input('car_id', sql.Int, null)
           .input('status', sql.VarChar, statusVal)
           .query(`
             INSERT INTO transactions (bank_id, to_bank_id, type, payment_method, amount, date, notes, status, created_by)
@@ -3260,22 +3263,22 @@ app.post('/api/transactions', async (req, res) => {
 
       const i200 = Number(incomingDenominations.denom_200) || 0;
       const i100 = Number(incomingDenominations.denom_100) || 0;
-      const i50  = Number(incomingDenominations.denom_50)  || 0;
-      const i20  = Number(incomingDenominations.denom_20)  || 0;
-      const i10  = Number(incomingDenominations.denom_10)  || 0;
-      const i5   = Number(incomingDenominations.denom_5)   || 0;
-      const i1   = Number(incomingDenominations.denom_1)   || 0;
+      const i50 = Number(incomingDenominations.denom_50) || 0;
+      const i20 = Number(incomingDenominations.denom_20) || 0;
+      const i10 = Number(incomingDenominations.denom_10) || 0;
+      const i5 = Number(incomingDenominations.denom_5) || 0;
+      const i1 = Number(incomingDenominations.denom_1) || 0;
 
       const o200 = Number(outgoingDenominations.denom_200) || 0;
       const o100 = Number(outgoingDenominations.denom_100) || 0;
-      const o50  = Number(outgoingDenominations.denom_50)  || 0;
-      const o20  = Number(outgoingDenominations.denom_20)  || 0;
-      const o10  = Number(outgoingDenominations.denom_10)  || 0;
-      const o5   = Number(outgoingDenominations.denom_5)   || 0;
-      const o1   = Number(outgoingDenominations.denom_1)   || 0;
+      const o50 = Number(outgoingDenominations.denom_50) || 0;
+      const o20 = Number(outgoingDenominations.denom_20) || 0;
+      const o10 = Number(outgoingDenominations.denom_10) || 0;
+      const o5 = Number(outgoingDenominations.denom_5) || 0;
+      const o1 = Number(outgoingDenominations.denom_1) || 0;
 
       if (i200 < 0 || i100 < 0 || i50 < 0 || i20 < 0 || i10 < 0 || i5 < 0 || i1 < 0 ||
-          o200 < 0 || o100 < 0 || o50 < 0 || o20 < 0 || o10 < 0 || o5 < 0 || o1 < 0) {
+        o200 < 0 || o100 < 0 || o50 < 0 || o20 < 0 || o10 < 0 || o5 < 0 || o1 < 0) {
         return res.status(400).json({ error: 'لا يمكن إدخال قيم سالبة لفئات العملات' });
       }
 
@@ -3295,11 +3298,11 @@ app.post('/api/transactions', async (req, res) => {
       // Calculate net change for denominations
       const net200 = i200 - o200;
       const net100 = i100 - o100;
-      const net50  = i50  - o50;
-      const net20  = i20  - o20;
-      const net10  = i10  - o10;
-      const net5   = i5   - o5;
-      const net1   = i1   - o1;
+      const net50 = i50 - o50;
+      const net20 = i20 - o20;
+      const net10 = i10 - o10;
+      const net5 = i5 - o5;
+      const net1 = i1 - o1;
 
       // Start transaction block to insert and check denominations
       const transaction = new sql.Transaction(pool);
@@ -3380,6 +3383,7 @@ app.post('/api/transactions', async (req, res) => {
           .input('denom_5', sql.Int, net5)
           .input('denom_1', sql.Int, net1)
           .input('created_by', sql.Int, isNaN(userId) ? null : userId)
+          .input('car_id', sql.Int, null)
           .input('status', sql.VarChar, statusVal)
           .query(`
             INSERT INTO transactions (rep_id, bank_id, agency_id, type, payment_method, amount, date, notes, status, created_by, car_id, denom_200, denom_100, denom_50, denom_20, denom_10, denom_5, denom_1)
@@ -3597,9 +3601,9 @@ app.post('/api/transactions', async (req, res) => {
           }
         }
 
-        return res.status(201).json({ 
+        return res.status(201).json({
           message: 'تم تسجيل التوريد بنجاح',
-          transactions: createdTxs 
+          transactions: createdTxs
         });
       } catch (err) {
         await transaction.rollback();
@@ -3619,7 +3623,7 @@ app.post('/api/transactions', async (req, res) => {
     let d200 = 0, d100 = 0, d50 = 0, d20 = 0, d10 = 0, d5 = 0, d1 = 0;
     if (txPaymentMethod === 'cash') {
       const skipDenoms = (type === 'withdrawal') || (type === 'company_transfer');
-      
+
       if (!skipDenoms) {
         if (!denominations) {
           return res.status(400).json({ error: 'يجب تحديد الفئات النقدية لهذه المعاملة' });
@@ -3667,7 +3671,7 @@ app.post('/api/transactions', async (req, res) => {
           await transaction.rollback();
           return res.status(400).json({ error: 'يجب تحديد الحساب البنكي المصدر للصرف البنكي' });
         }
-        
+
         const currentBankBalance = await getCalculatedBankBalance(transaction, bank_id);
 
         if (currentBankBalance < transactionAmount) {
@@ -3684,12 +3688,12 @@ app.post('/api/transactions', async (req, res) => {
           await transaction.rollback();
           return res.status(400).json({ error: 'يجب تحديد الشركة المستلمة' });
         }
-          // For company transfers, bank_id is required only for bank transfers
-          if (txPaymentMethod !== 'cash' && !bank_id) {
-            await transaction.rollback();
-            return res.status(400).json({ error: 'يجب تحديد الحساب البنكي المصدر للتحويل' });
-          }
-        
+        // For company transfers, bank_id is required only for bank transfers
+        if (txPaymentMethod !== 'cash' && !bank_id) {
+          await transaction.rollback();
+          return res.status(400).json({ error: 'يجب تحديد الحساب البنكي المصدر للتحويل' });
+        }
+
         const companyCheck = await transaction.request()
           .input('companyId', sql.Int, company_id)
           .query('SELECT id FROM companies WHERE id = @companyId');
@@ -3713,7 +3717,7 @@ app.post('/api/transactions', async (req, res) => {
 
       // 2. Verify CASH safe balance if it is a cash withdrawal or a cash company transfer that is approved
       const isCashOut = (type === 'withdrawal' && (txPaymentMethod === 'cash' || withdrawal_sub_type === 'bank_deposit') && (statusVal === 'approved' || statusVal === 'disbursed')) ||
-                        (type === 'company_transfer' && txPaymentMethod === 'cash' && (statusVal === 'approved' || statusVal === null));
+        (type === 'company_transfer' && txPaymentMethod === 'cash' && (statusVal === 'approved' || statusVal === null));
       if (isCashOut) {
         const currentCashBalance = await getSafeCashBalance(transaction);
 
@@ -3772,7 +3776,7 @@ app.post('/api/transactions', async (req, res) => {
           OUTPUT INSERTED.id
           VALUES (@rep_id, @bank_id, @company_id, @agency_id, @type, @payment_method, @amount, @commission_rate, @commission_amount, @net_amount, @date, @notes, @withdrawal_sub_type, @denom_200, @denom_100, @denom_50, @denom_20, @denom_10, @denom_5, @denom_1, @status, @created_by, @car_id)
         `);
-        
+
       const singleId = insertSingle.recordset[0].id;
       await transaction.commit();
 
@@ -3798,11 +3802,11 @@ app.post('/api/transactions', async (req, res) => {
           WHERE t.id = @id
         `);
 
-      res.status(201).json({ 
-        message: statusVal === 'pending' 
-          ? (type === 'company_transfer' ? 'تم تسجيل طلب التحويل للشركة وبانتظار موافقة المدير' : 'تم تسجيل طلب الصرف وبانتظار موافقة المدير') 
-          : statusVal === 'pending_receipt' 
-            ? 'تم تقديم طلب التوريد بنجاح وبانتظار استلام الحسابات' 
+      res.status(201).json({
+        message: statusVal === 'pending'
+          ? (type === 'company_transfer' ? 'تم تسجيل طلب التحويل للشركة وبانتظار موافقة المدير' : 'تم تسجيل طلب الصرف وبانتظار موافقة المدير')
+          : statusVal === 'pending_receipt'
+            ? 'تم تقديم طلب التوريد بنجاح وبانتظار استلام الحسابات'
             : 'تم تسجيل العملية بنجاح',
         status: statusVal,
         transaction: txResult.recordset[0]
@@ -3888,10 +3892,10 @@ app.get('/api/transactions/rejected', async (req, res) => {
 app.post('/api/transactions/:id/approve', async (req, res) => {
   const txId = req.params.id;
   const userId = parseInt(req.headers['x-user-id']);
-  
+
   try {
     const pool = getPool();
-    
+
     const transaction = new sql.Transaction(pool);
     await transaction.begin();
     try {
@@ -3899,18 +3903,18 @@ app.post('/api/transactions/:id/approve', async (req, res) => {
       const txResult = await transaction.request()
         .input('txId', sql.Int, txId)
         .query('SELECT * FROM transactions WITH (UPDLOCK) WHERE id = @txId');
-        
+
       if (txResult.recordset.length === 0) {
         await transaction.rollback();
         return res.status(404).json({ error: 'العملية غير موجودة' });
       }
-      
+
       const tx = txResult.recordset[0];
       if (tx.status !== 'pending' && tx.status !== 'rejected') {
         await transaction.rollback();
         return res.status(400).json({ error: 'هذه العملية تم البت فيها بالفعل' });
       }
-      
+
       // Balance check for withdrawals
       if (tx.type === 'withdrawal') {
         const isBankOut = tx.payment_method === 'bank_transfer' && tx.withdrawal_sub_type !== 'bank_deposit';
@@ -3923,16 +3927,16 @@ app.post('/api/transactions/:id/approve', async (req, res) => {
 
           if (currentBankBalance < Number(tx.amount)) {
             await transaction.rollback();
-            return res.status(400).json({ 
+            return res.status(400).json({
               error: `لا يمكن الموافقة. رصيد الحساب البنكي الحالي (${currentBankBalance.toLocaleString('ar-EG')} ج.م) أقل من مبلغ الصرف (${Number(tx.amount).toLocaleString('ar-EG')} ج.م).`
             });
           }
         } else {
           const currentCashBalance = await getSafeCashBalance(transaction);
-          
+
           if (currentCashBalance < Number(tx.amount)) {
             await transaction.rollback();
-            return res.status(400).json({ 
+            return res.status(400).json({
               error: `لا يمكن الموافقة. رصيد الخزينة الحالي (${currentCashBalance.toLocaleString('ar-EG')} ج.م) أقل من مبلغ الصرف (${Number(tx.amount).toLocaleString('ar-EG')} ج.م).`
             });
           }
@@ -3982,11 +3986,11 @@ app.post('/api/transactions/:id/approve', async (req, res) => {
         const outgoingDenoms = {
           200: tx.denom_200 < 0 ? Math.abs(tx.denom_200) : 0,
           100: tx.denom_100 < 0 ? Math.abs(tx.denom_100) : 0,
-          50:  tx.denom_50  < 0 ? Math.abs(tx.denom_50)  : 0,
-          20:  tx.denom_20  < 0 ? Math.abs(tx.denom_20)  : 0,
-          10:  tx.denom_10  < 0 ? Math.abs(tx.denom_10)  : 0,
-          5:   tx.denom_5   < 0 ? Math.abs(tx.denom_5)   : 0,
-          1:   tx.denom_1   < 0 ? Math.abs(tx.denom_1)   : 0,
+          50: tx.denom_50 < 0 ? Math.abs(tx.denom_50) : 0,
+          20: tx.denom_20 < 0 ? Math.abs(tx.denom_20) : 0,
+          10: tx.denom_10 < 0 ? Math.abs(tx.denom_10) : 0,
+          5: tx.denom_5 < 0 ? Math.abs(tx.denom_5) : 0,
+          1: tx.denom_1 < 0 ? Math.abs(tx.denom_1) : 0,
         };
 
         const denoms = [200, 100, 50, 20, 10, 5, 1];
@@ -4006,35 +4010,35 @@ app.post('/api/transactions/:id/approve', async (req, res) => {
         }
       }
 
-        // Balance check for company transfers
-        if (tx.type === 'company_transfer') {
-          if (tx.payment_method === 'cash' || tx.payment_method === null) {
-            // Cash safe transfer: verify cash safe balance similar to withdrawal
-            const currentCashBalance = await getSafeCashBalance(transaction);
-            if (currentCashBalance < Number(tx.amount)) {
-              await transaction.rollback();
-              return res.status(400).json({
-                error: `لا يمكن الموافقة. رصيد الخزينة الحالي (${currentCashBalance.toLocaleString('ar-EG')} ج.م) أقل من مبلغ التحويل إلى الشركة (${Number(tx.amount).toLocaleString('ar-EG')} ج.م).`
-              });
-            }
-          } else {
-            const bankId = tx.bank_id;
-            if (!bankId) {
-              await transaction.rollback();
-              return res.status(400).json({ error: 'الحساب البنكي غير محدد لهذه المعاملة' });
-            }
-        
-        const currentBankBalance = await getCalculatedBankBalance(transaction, bankId);
+      // Balance check for company transfers
+      if (tx.type === 'company_transfer') {
+        if (tx.payment_method === 'cash' || tx.payment_method === null) {
+          // Cash safe transfer: verify cash safe balance similar to withdrawal
+          const currentCashBalance = await getSafeCashBalance(transaction);
+          if (currentCashBalance < Number(tx.amount)) {
+            await transaction.rollback();
+            return res.status(400).json({
+              error: `لا يمكن الموافقة. رصيد الخزينة الحالي (${currentCashBalance.toLocaleString('ar-EG')} ج.م) أقل من مبلغ التحويل إلى الشركة (${Number(tx.amount).toLocaleString('ar-EG')} ج.م).`
+            });
+          }
+        } else {
+          const bankId = tx.bank_id;
+          if (!bankId) {
+            await transaction.rollback();
+            return res.status(400).json({ error: 'الحساب البنكي غير محدد لهذه المعاملة' });
+          }
 
-        if (currentBankBalance < Number(tx.amount)) {
-          await transaction.rollback();
-          return res.status(400).json({
-            error: `لا يمكن الموافقة. رصيد الحساب البنكي الحالي هو ${currentBankBalance.toLocaleString('ar-EG', { minimumFractionDigits: 2 })} ج.م وهو غير كافٍ لإتمام عملية التحويل للشركة بقيمة ${Number(tx.amount).toLocaleString('ar-EG', { minimumFractionDigits: 2 })} ج.م.`
-          });
+          const currentBankBalance = await getCalculatedBankBalance(transaction, bankId);
+
+          if (currentBankBalance < Number(tx.amount)) {
+            await transaction.rollback();
+            return res.status(400).json({
+              error: `لا يمكن الموافقة. رصيد الحساب البنكي الحالي هو ${currentBankBalance.toLocaleString('ar-EG', { minimumFractionDigits: 2 })} ج.م وهو غير كافٍ لإتمام عملية التحويل للشركة بقيمة ${Number(tx.amount).toLocaleString('ar-EG', { minimumFractionDigits: 2 })} ج.م.`
+            });
+          }
         }
       }
-    }
-      
+
       // Update status to approved
       await transaction.request()
         .input('txId', sql.Int, txId)
@@ -4044,7 +4048,7 @@ app.post('/api/transactions/:id/approve', async (req, res) => {
           SET status = 'approved', approved_by = @approvedBy 
           WHERE id = @txId
         `);
-        
+
       await transaction.commit();
       logAuditLog(req, 'موافقة المدير على العملية', 'transaction', parseInt(txId), { status: 'approved' });
       res.json({ message: 'تمت الموافقة على العملية بنجاح' });
@@ -4066,19 +4070,19 @@ app.post('/api/transactions/:id/reject', async (req, res) => {
     const checkTx = await pool.request()
       .input('txId', sql.Int, txId)
       .query('SELECT status FROM transactions WHERE id = @txId');
-      
+
     if (checkTx.recordset.length === 0) {
       return res.status(404).json({ error: 'العملية غير موجودة' });
     }
-    
+
     if (checkTx.recordset[0].status !== 'pending') {
       return res.status(400).json({ error: 'هذه العملية تم البت فيها بالفعل' });
     }
-    
+
     await pool.request()
       .input('txId', sql.Int, txId)
       .query("UPDATE transactions SET status = 'rejected' WHERE id = @txId");
-      
+
     logAuditLog(req, 'رفض طلب العملية', 'transaction', parseInt(txId), { status: 'rejected' });
     res.json({ message: 'تم رفض العملية بنجاح' });
   } catch (error) {
@@ -4199,7 +4203,7 @@ app.post('/api/transactions/bulk-approve', async (req, res) => {
         approvedCount++;
         try {
           logAuditLog(req, 'موافقة جماعية على عملية', 'transaction', parseInt(txId), { status: 'approved' });
-        } catch (aErr) {}
+        } catch (aErr) { }
       } catch (err) {
         await transaction.rollback();
         errors.push(`العملية TX-${String(txId).padStart(6, '0')}: حدث خطأ غير متوقع`);
@@ -4240,7 +4244,7 @@ app.post('/api/transactions/bulk-reject', async (req, res) => {
         rejectedCount++;
         try {
           logAuditLog(req, 'رفض جماعي لطلب عملية', 'transaction', parseInt(txId), { status: 'rejected' });
-        } catch (aErr) {}
+        } catch (aErr) { }
       }
     }
 
@@ -4259,11 +4263,11 @@ app.post('/api/transactions/:id/receive', async (req, res) => {
   const txId = req.params.id;
   const userId = parseInt(req.headers['x-user-id']);
   const userRole = req.headers['x-user-role'];
-  
+
   if (userRole !== 'accountant' && userRole !== 'manager') {
     return res.status(403).json({ error: 'غير مسموح لغير المحاسبين والمديرين بتأكيد استلام التوريدات' });
   }
-  
+
   try {
     const pool = getPool();
     const transaction = new sql.Transaction(pool);
@@ -4273,23 +4277,23 @@ app.post('/api/transactions/:id/receive', async (req, res) => {
       const txResult = await transaction.request()
         .input('txId', sql.Int, txId)
         .query('SELECT * FROM transactions WITH (UPDLOCK) WHERE id = @txId');
-        
+
       if (txResult.recordset.length === 0) {
         await transaction.rollback();
         return res.status(404).json({ error: 'العملية غير موجودة' });
       }
-      
+
       const tx = txResult.recordset[0];
       if (tx.type !== 'deposit') {
         await transaction.rollback();
         return res.status(400).json({ error: 'تأكيد الاستلام متاح لعمليات الإيداع والتوريد فقط' });
       }
-      
+
       if (tx.status !== 'pending_receipt') {
         await transaction.rollback();
         return res.status(400).json({ error: 'هذه العملية تم استلامها أو البت فيها بالفعل' });
       }
-      
+
       // Update status to approved
       await transaction.request()
         .input('txId', sql.Int, txId)
@@ -4299,7 +4303,7 @@ app.post('/api/transactions/:id/receive', async (req, res) => {
           SET status = 'approved', approved_by = @approvedBy 
           WHERE id = @txId
         `);
-        
+
       await transaction.commit();
       res.json({ message: 'تم تأكيد استلام المبلغ بنجاح وإضافته إلى رصيد المندوب والخزينة' });
     } catch (err) {
@@ -4324,18 +4328,18 @@ app.post('/api/transactions/:id/disburse', async (req, res) => {
       const txResult = await transaction.request()
         .input('txId', sql.Int, txId)
         .query('SELECT * FROM transactions WITH (UPDLOCK) WHERE id = @txId');
-        
+
       if (txResult.recordset.length === 0) {
         await transaction.rollback();
         return res.status(404).json({ error: 'العملية غير موجودة' });
       }
-      
+
       const tx = txResult.recordset[0];
       if (tx.type !== 'withdrawal') {
         await transaction.rollback();
         return res.status(400).json({ error: 'تأكيد التسليم متاح لحركات الصرف فقط' });
       }
-      
+
       if (tx.status !== 'approved') {
         await transaction.rollback();
         return res.status(400).json({ error: 'يجب أن تكون العملية معتمدة من المدير أولاً لإتمام صرفها' });
@@ -4371,7 +4375,7 @@ app.post('/api/transactions/:id/disburse', async (req, res) => {
             error: `مجموع الفئات النقدية (${calculatedTotal.toLocaleString('ar-EG')} ج.م) لا يطابق قيمة المبلغ المراد صرفه (${txAmount.toLocaleString('ar-EG')} ج.م).`
           });
         }
-        
+
         const currentCashBalance = await getSafeCashBalance(transaction);
 
         if (currentCashBalance < txAmount) {
@@ -4398,12 +4402,12 @@ app.post('/api/transactions/:id/disburse', async (req, res) => {
 
         if (currentBankBalance < txAmount) {
           await transaction.rollback();
-          return res.status(400).json({ 
+          return res.status(400).json({
             error: `لا يمكن الصرف. رصيد الحساب البنكي الحالي (${currentBankBalance.toLocaleString('ar-EG')} ج.م) أقل من مبلغ الصرف (${txAmount.toLocaleString('ar-EG')} ج.م).`
           });
         }
       }
-      
+
       // Update status to disbursed and save the denominations
       await transaction.request()
         .input('txId', sql.Int, txId)
@@ -4426,7 +4430,7 @@ app.post('/api/transactions/:id/disburse', async (req, res) => {
               denom_1 = @denom_1
           WHERE id = @txId
         `);
-        
+
       await transaction.commit();
       res.json({ message: 'تم إتمام عملية الصرف الفعلي وتسليم المبالغ بنجاح' });
     } catch (err) {
@@ -4443,14 +4447,14 @@ app.post('/api/transactions/:id/disburse', async (req, res) => {
 app.put('/api/transactions/:id', async (req, res) => {
   const txId = req.params.id;
   const { amount, notes, denominations, rep_id, bank_id, agency_id, withdrawal_sub_type, car_id } = req.body;
-  
+
   if (!amount || isNaN(amount) || Number(amount) <= 0) {
     return res.status(400).json({ error: 'المبلغ يجب أن يكون قيمة موجبة' });
   }
-  
+
   try {
     const pool = getPool();
-    
+
     const transaction = new sql.Transaction(pool);
     await transaction.begin();
     try {
@@ -4458,14 +4462,14 @@ app.put('/api/transactions/:id', async (req, res) => {
       const txResult = await transaction.request()
         .input('txId', sql.Int, txId)
         .query('SELECT * FROM transactions WITH (UPDLOCK) WHERE id = @txId');
-        
+
       if (txResult.recordset.length === 0) {
         await transaction.rollback();
         return res.status(404).json({ error: 'العملية غير موجودة' });
       }
-      
+
       const tx = txResult.recordset[0];
-      
+
       if (tx.type === 'exchange') {
         if (Number(amount) !== Number(tx.amount)) {
           await transaction.rollback();
@@ -4480,7 +4484,7 @@ app.put('/api/transactions/:id', async (req, res) => {
           return res.status(400).json({ error: 'يجب تحديد السيارة للمعاملات المتعلقة بالسيارة' });
         }
       }
-      
+
       // Resolve agency
       let resolvedAgencyId = agency_id || tx.agency_id;
       if (rep_id) {
@@ -4491,7 +4495,7 @@ app.put('/api/transactions/:id', async (req, res) => {
           resolvedAgencyId = repCheck.recordset[0].agency_id;
         }
       }
-      
+
       // Validate denominations if it's a cash deposit
       let d200 = tx.denom_200, d100 = tx.denom_100, d50 = tx.denom_50, d20 = tx.denom_20, d10 = tx.denom_10, d5 = tx.denom_5, d1 = tx.denom_1;
       if (tx.type === 'deposit' && (tx.payment_method === 'cash' || !tx.payment_method)) {
@@ -4503,12 +4507,12 @@ app.put('/api/transactions/:id', async (req, res) => {
           d10 = Number(denominations.denom_10) || 0;
           d5 = Number(denominations.denom_5) || 0;
           d1 = Number(denominations.denom_1) || 0;
-          
+
           if (d200 < 0 || d100 < 0 || d50 < 0 || d20 < 0 || d10 < 0 || d5 < 0 || d1 < 0) {
             await transaction.rollback();
             return res.status(400).json({ error: 'لا يمكن إدخال قيم سالبة لفئات النقود' });
           }
-          
+
           const calculatedTotal = (d200 * 200) + (d100 * 100) + (d50 * 50) + (d20 * 20) + (d10 * 10) + (d5 * 5) + (d1 * 1);
           if (Math.abs(calculatedTotal - Number(amount)) > 0.01) {
             await transaction.rollback();
@@ -4518,13 +4522,13 @@ app.put('/api/transactions/:id', async (req, res) => {
           }
         }
       }
-      
+
       // If it's an approved withdrawal or cash company transfer, and amount changes, verify balance
       const isCashOut = (tx.type === 'withdrawal' && (tx.payment_method === 'cash' || tx.withdrawal_sub_type === 'bank_deposit') && (tx.status === 'approved' || tx.status === 'disbursed')) ||
-                        (tx.type === 'company_transfer' && (tx.payment_method === 'cash' || tx.payment_method === null) && (tx.status === 'approved' || tx.status === null));
+        (tx.type === 'company_transfer' && (tx.payment_method === 'cash' || tx.payment_method === null) && (tx.status === 'approved' || tx.status === null));
       if (isCashOut) {
         const currentCashBalance = await getSafeCashBalance(transaction, txId);
-        
+
         if (currentCashBalance < Number(amount)) {
           await transaction.rollback();
           return res.status(400).json({
@@ -4532,7 +4536,7 @@ app.put('/api/transactions/:id', async (req, res) => {
           });
         }
       }
-      
+
       // Update transaction
       await transaction.request()
         .input('txId', sql.Int, txId)
@@ -4568,7 +4572,7 @@ app.put('/api/transactions/:id', async (req, res) => {
               denom_1 = @denom_1
           WHERE id = @txId
         `);
-        
+
       await transaction.commit();
       res.json({ message: 'تم تعديل العملية بنجاح' });
     } catch (err) {
@@ -4585,32 +4589,32 @@ app.put('/api/transactions/:id', async (req, res) => {
 app.post('/api/settings', async (req, res) => {
   const { settings } = req.body;
   const userRole = req.headers['x-user-role'];
-  
+
   if (userRole !== 'manager') {
     return res.status(403).json({ error: 'غير مسموح لغير المدراء بتعديل الإعدادات العامة' });
   }
-  
+
   if (!settings || !Array.isArray(settings)) {
     return res.status(400).json({ error: 'بيانات الإعدادات غير صالحة' });
   }
-  
+
   try {
     const pool = getPool();
     const transaction = new sql.Transaction(pool);
     await transaction.begin();
-    
+
     try {
       for (const s of settings) {
         const { key, value } = s;
         if (!key || value === undefined) {
           throw new Error('مفتاح الإعداد أو القيمة مفقودة');
         }
-        
+
         // Check if key exists
         const checkKey = await transaction.request()
           .input('key', sql.VarChar, key)
           .query('SELECT key_name FROM settings WHERE key_name = @key');
-          
+
         if (checkKey.recordset.length > 0) {
           await transaction.request()
             .input('key', sql.VarChar, key)
@@ -4623,7 +4627,7 @@ app.post('/api/settings', async (req, res) => {
             .query('INSERT INTO settings (key_name, val) VALUES (@key, @val)');
         }
       }
-      
+
       await transaction.commit();
       res.json({ message: 'تم حفظ الإعدادات بنجاح' });
     } catch (err) {
@@ -4640,28 +4644,28 @@ app.post('/api/settings', async (req, res) => {
 app.delete('/api/transactions/:id', async (req, res) => {
   const txId = req.params.id;
   const userRole = req.headers['x-user-role'];
-  
+
   if (userRole !== 'manager') {
     return res.status(403).json({ error: 'غير مسموح لغير المدراء بحذف العمليات' });
   }
-  
+
   try {
     const pool = getPool();
-    
+
     // Check if transaction exists
     const checkTx = await pool.request()
       .input('txId', sql.Int, txId)
       .query('SELECT id FROM transactions WHERE id = @txId');
-      
+
     if (checkTx.recordset.length === 0) {
       return res.status(404).json({ error: 'العملية غير موجودة' });
     }
-    
+
     // Delete transaction
     await pool.request()
       .input('txId', sql.Int, txId)
       .query('DELETE FROM transactions WHERE id = @txId');
-      
+
     res.json({ message: 'تم حذف العملية بنجاح' });
   } catch (error) {
     console.error('Error deleting transaction:', error);
@@ -4810,9 +4814,9 @@ app.get('/api/payroll/profiles', async (req, res) => {
 
 // POST /api/payroll/profiles - Create/Update salary profile for a representative
 app.post('/api/payroll/profiles', async (req, res) => {
-  const { 
-    rep_id, basic_salary, transport_allowance, housing_allowance, 
-    other_allowance, commission_rate, overtime_hourly_rate, absence_day_rate, notes 
+  const {
+    rep_id, basic_salary, transport_allowance, housing_allowance,
+    other_allowance, commission_rate, overtime_hourly_rate, absence_day_rate, notes
   } = req.body;
 
   if (!rep_id) {
@@ -4896,8 +4900,9 @@ app.post('/api/payroll/generate', async (req, res) => {
   }
 
   const startDateStr = `${y}-${String(m).padStart(2, '0')}-01`;
-  const nextMonthDate = new Date(y, m, 1);
-  const endDateStr = nextMonthDate.toISOString().split('T')[0];
+  const nextMonthY = m === 12 ? y + 1 : y;
+  const nextMonthM = m === 12 ? 1 : m + 1;
+  const endDateStr = `${nextMonthY}-${String(nextMonthM).padStart(2, '0')}-01`;
 
   try {
     const pool = getPool();
@@ -4964,7 +4969,7 @@ app.post('/api/payroll/generate', async (req, res) => {
       for (const rep of repsRes.recordset) {
         const basic = Number(rep.basic_salary) || 0;
         const allowances = (Number(rep.transport_allowance) || 0) + (Number(rep.housing_allowance) || 0) + (Number(rep.other_allowance) || 0);
-        
+
         // Calculate deposits / sales commission
         const depositsRes = await transaction.request()
           .input('repId', sql.Int, rep.id)
@@ -5173,7 +5178,7 @@ app.put('/api/payroll/items/:id', async (req, res) => {
     const bonus = Number(bonus_amount) >= 0 ? Number(bonus_amount) : Number(item.bonus_amount);
     const otherDed = Number(other_deduction) >= 0 ? Number(other_deduction) : Number(item.other_deduction);
 
-    const netSalary = Math.max(0, 
+    const netSalary = Math.max(0,
       (Number(item.basic_salary) + Number(item.allowances) + Number(item.commission_amount) + Number(item.overtime_amount) + bonus) -
       (Number(item.absence_deduction) + Number(item.late_deduction) + Number(item.loan_deduction) + otherDed)
     );

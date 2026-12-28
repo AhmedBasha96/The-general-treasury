@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import CarManagement from './components/CarManagement';
 import DriverPortal from './components/DriverPortal';
 import AttendanceManagement from './components/AttendanceManagement';
@@ -49,8 +49,13 @@ const compressImage = (file, maxWidth = 1000, maxHeight = 1000, quality = 0.6) =
 
 export default function App() {
   const [currentUser, setCurrentUser] = useState(() => {
-    const saved = localStorage.getItem('currentUser');
-    return saved ? JSON.parse(saved) : null;
+    try {
+      const saved = localStorage.getItem('currentUser');
+      return saved ? JSON.parse(saved) : null;
+    } catch {
+      localStorage.removeItem('currentUser');
+      return null;
+    }
   });
 
   const [theme, setTheme] = useState(() => localStorage.getItem('appTheme') || 'dark');
@@ -103,6 +108,11 @@ export default function App() {
   const [repFilterPeriod, setRepFilterPeriod] = useState('current_month');
   const [repFilterMonth, setRepFilterMonth] = useState(() => new Date().getMonth() + 1);
   const [repFilterYear, setRepFilterYear] = useState(() => new Date().getFullYear());
+  const repFilterRef = useRef({ period: 'current_month', month: new Date().getMonth() + 1, year: new Date().getFullYear() });
+
+  useEffect(() => {
+    repFilterRef.current = { period: repFilterPeriod, month: repFilterMonth, year: repFilterYear };
+  }, [repFilterPeriod, repFilterMonth, repFilterYear]);
 
   const getArabicMonthName = (m, y) => {
     const months = ['يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو', 'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر'];
@@ -303,9 +313,18 @@ export default function App() {
     URL.revokeObjectURL(url);
   };
 
-  const loadRepLedger = async (period = repFilterPeriod, month = repFilterMonth, year = repFilterYear) => {
-    const saved = localStorage.getItem('currentUser');
-    const user = saved ? JSON.parse(saved) : null;
+  const loadRepLedger = async (
+    period = repFilterRef.current.period,
+    month = repFilterRef.current.month,
+    year = repFilterRef.current.year
+  ) => {
+    let user = null;
+    try {
+      const saved = localStorage.getItem('currentUser');
+      user = saved ? JSON.parse(saved) : null;
+    } catch {
+      user = null;
+    }
     if (!user || user.role !== 'representative') return;
     setRepLedgerLoading(true);
     try {
@@ -588,15 +607,28 @@ ${tx.notes ? `<div class="notes-box"><strong>ملاحظات:</strong>${tx.notes}
   useEffect(() => {
     const originalFetch = window.fetch;
     window.fetch = async (url, options = {}) => {
-      const saved = localStorage.getItem('currentUser');
-      const user = saved ? JSON.parse(saved) : null;
+      let user = null;
+      try {
+        const saved = localStorage.getItem('currentUser');
+        user = saved ? JSON.parse(saved) : null;
+      } catch {
+        user = null;
+      }
 
       if (user) {
-        options.headers = options.headers || {};
-        options.headers['x-user-role'] = user.role;
-        options.headers['x-user-id'] = user.id.toString();
-        if (user.assigned_agency_id) {
-          options.headers['x-user-agency-id'] = user.assigned_agency_id.toString();
+        if (options.headers instanceof Headers) {
+          options.headers.set('x-user-role', user.role);
+          options.headers.set('x-user-id', user.id.toString());
+          if (user.assigned_agency_id) {
+            options.headers.set('x-user-agency-id', user.assigned_agency_id.toString());
+          }
+        } else {
+          options.headers = { ...(options.headers || {}) };
+          options.headers['x-user-role'] = user.role;
+          options.headers['x-user-id'] = user.id.toString();
+          if (user.assigned_agency_id) {
+            options.headers['x-user-agency-id'] = user.assigned_agency_id.toString();
+          }
         }
       }
       return originalFetch(url, options);
@@ -1845,7 +1877,7 @@ ${tx.notes ? `<div class="notes-box"><strong>ملاحظات:</strong>${tx.notes}
       const data = await res.json();
       if (res.ok) {
         setRepSuccess('تم إضافة المندوب بنجاح!');
-        setNewRep({ code: '', name: '', phone: '', type: 'retail', agency_id: '', supervisor_id: '', password: '' });
+        setNewRep({ code: '', name: '', phone: '', type: 'retail', classification: 'retail_rep', agency_id: '', supervisor_id: '', assigned_work_zone_id: '', allow_multi_location: true, password: '' });
         loadReps();
         loadDashboard();
         loadAgencies();
@@ -1948,558 +1980,558 @@ ${tx.notes ? `<div class="notes-box"><strong>ملاحظات:</strong>${tx.notes}
     setTxSubmitting(true);
     try {
 
-    // Check if we are doing an inter-bank transfer
-    if (newTx.type === 'bank_transfer') {
-      const amountNum = parseFloat(newTx.amount);
-      if (!newTx.amount || isNaN(amountNum) || amountNum <= 0) {
-        const msg = 'يرجى إدخال مبلغ صحيح أكبر من الصفر';
-        setTxError(msg);
-        alert(msg);
-        return;
-      }
-      if (!newTx.bankId) {
-        setTxError('يرجى اختيار الحساب البنكي المصدر للتحويل');
-        return;
-      }
-      if (!newTx.toBankId) {
-        setTxError('يرجى اختيار الحساب البنكي المحول إليه');
-        return;
-      }
-      if (Number(newTx.bankId) === Number(newTx.toBankId)) {
-        setTxError('لا يمكن التحويل من وإلى نفس الحساب البنكي');
-        return;
-      }
+      // Check if we are doing an inter-bank transfer
+      if (newTx.type === 'bank_transfer') {
+        const amountNum = parseFloat(newTx.amount);
+        if (!newTx.amount || isNaN(amountNum) || amountNum <= 0) {
+          const msg = 'يرجى إدخال مبلغ صحيح أكبر من الصفر';
+          setTxError(msg);
+          alert(msg);
+          return;
+        }
+        if (!newTx.bankId) {
+          setTxError('يرجى اختيار الحساب البنكي المصدر للتحويل');
+          return;
+        }
+        if (!newTx.toBankId) {
+          setTxError('يرجى اختيار الحساب البنكي المحول إليه');
+          return;
+        }
+        if (Number(newTx.bankId) === Number(newTx.toBankId)) {
+          setTxError('لا يمكن التحويل من وإلى نفس الحساب البنكي');
+          return;
+        }
 
-      const srcBank = banks.find(b => b.id === Number(newTx.bankId));
-      const srcBal = srcBank ? Number(srcBank.balance || 0) : 0;
-      if (amountNum > srcBal) {
-        const msg = `رصيد البنك المصدر (${srcBal.toLocaleString('en-US')} ج.م) غير كافٍ لإتمام عملية التحويل!`;
-        setTxError(msg);
-        alert(msg);
-        return;
-      }
+        const srcBank = banks.find(b => b.id === Number(newTx.bankId));
+        const srcBal = srcBank ? Number(srcBank.balance || 0) : 0;
+        if (amountNum > srcBal) {
+          const msg = `رصيد البنك المصدر (${srcBal.toLocaleString('en-US')} ج.م) غير كافٍ لإتمام عملية التحويل!`;
+          setTxError(msg);
+          alert(msg);
+          return;
+        }
 
-      try {
-        const requestBody = {
-          type: 'bank_transfer',
-          amount: amountNum,
-          notes: newTx.notes,
-          bank_id: Number(newTx.bankId),
-          to_bank_id: Number(newTx.toBankId)
-        };
-
-        const res = await fetch('/api/transactions', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(requestBody)
-        });
-
-        const data = await res.json();
-        if (res.ok) {
-          const srcBankName = srcBank?.name || 'البنك المصدر';
-          const tgtBankName = banks.find(b => b.id === Number(newTx.toBankId))?.name || 'البنك المستلم';
-
-          setTxSuccess({
+        try {
+          const requestBody = {
             type: 'bank_transfer',
             amount: amountNum,
-            bankName: srcBankName,
-            toBankName: tgtBankName,
-            notes: newTx.notes || 'تحويل مباشر بين البنوك'
+            notes: newTx.notes,
+            bank_id: Number(newTx.bankId),
+            to_bank_id: Number(newTx.toBankId)
+          };
+
+          const res = await fetch('/api/transactions', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(requestBody)
           });
 
-          if (data.transaction) {
-            handlePrintReceipt(data.transaction);
+          const data = await res.json();
+          if (res.ok) {
+            const srcBankName = srcBank?.name || 'البنك المصدر';
+            const tgtBankName = banks.find(b => b.id === Number(newTx.toBankId))?.name || 'البنك المستلم';
+
+            setTxSuccess({
+              type: 'bank_transfer',
+              amount: amountNum,
+              bankName: srcBankName,
+              toBankName: tgtBankName,
+              notes: newTx.notes || 'تحويل مباشر بين البنوك'
+            });
+
+            if (data.transaction) {
+              handlePrintReceipt(data.transaction);
+            }
+
+            // Reset Form
+            setNewTx({ type: 'deposit', repId: '', bankId: '', toBankId: '', companyId: '', carId: '', amount: '', cashAmount: '', bankTransferAmount: '', notes: '', payment_method: 'cash' });
+            setTxSourceType('rep');
+            setSearchRepQuery('');
+
+            // Refresh Lists
+            loadDashboard();
+            loadReps();
+            loadAgencies();
+            loadBanks();
+            loadCompanies();
+            loadTransactions();
+            loadCarExpenses();
+          } else {
+            setTxError(data.error || 'حدث خطأ أثناء تنفيذ التحويل بين البنوك');
           }
-
-          // Reset Form
-          setNewTx({ type: 'deposit', repId: '', bankId: '', toBankId: '', companyId: '', carId: '', amount: '', cashAmount: '', bankTransferAmount: '', notes: '', payment_method: 'cash' });
-          setTxSourceType('rep');
-          setSearchRepQuery('');
-
-          // Refresh Lists
-          loadDashboard();
-          loadReps();
-          loadAgencies();
-          loadBanks();
-          loadCompanies();
-          loadTransactions();
-          loadCarExpenses();
-        } else {
-          setTxError(data.error || 'حدث خطأ أثناء تنفيذ التحويل بين البنوك');
+        } catch (err) {
+          setTxError('تعذر الاتصال بالسيرفر');
         }
-      } catch (err) {
-        setTxError('تعذر الاتصال بالسيرفر');
-      }
-      return;
-    }
-
-    // Check if we are doing a company transfer
-    if (newTx.type === 'company_transfer') {
-      const amountNum = parseFloat(newTx.amount);
-      if (!newTx.amount || isNaN(amountNum) || amountNum <= 0) {
-        const msg = 'يرجى إدخال مبلغ صحيح أكبر من الصفر';
-        setTxError(msg);
-        alert(msg);
-        return;
-      }
-      if (txSourceType === 'bank' && !newTx.bankId) {
-        setTxError('يرجى اختيار الحساب البنكي المصدر للتحويل');
-        return;
-      }
-      if (!newTx.companyId) {
-        setTxError('يرجى اختيار الشركة المستلمة للحوالة');
         return;
       }
 
-      try {
-        const requestBody = {
-          type: 'company_transfer',
-          amount: amountNum,
-          notes: newTx.notes,
-          payment_method: txSourceType === 'bank' ? 'bank_transfer' : 'cash',
-          bank_id: txSourceType === 'bank' ? Number(newTx.bankId) : null,
-          company_id: Number(newTx.companyId)
-        };
+      // Check if we are doing a company transfer
+      if (newTx.type === 'company_transfer') {
+        const amountNum = parseFloat(newTx.amount);
+        if (!newTx.amount || isNaN(amountNum) || amountNum <= 0) {
+          const msg = 'يرجى إدخال مبلغ صحيح أكبر من الصفر';
+          setTxError(msg);
+          alert(msg);
+          return;
+        }
+        if (txSourceType === 'bank' && !newTx.bankId) {
+          setTxError('يرجى اختيار الحساب البنكي المصدر للتحويل');
+          return;
+        }
+        if (!newTx.companyId) {
+          setTxError('يرجى اختيار الشركة المستلمة للحوالة');
+          return;
+        }
 
-        const res = await fetch('/api/transactions', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(requestBody)
-        });
-
-        const data = await res.json();
-        if (res.ok) {
-          const selectedBankName = txSourceType === 'bank'
-            ? (banks.find(b => b.id === Number(newTx.bankId))?.name || 'البنك المصدر')
-            : 'الخزينة المباشرة';
-          const selectedCompanyName = companies.find(c => c.id === Number(newTx.companyId))?.name || 'الشركة المستلمة';
-
-          setTxSuccess({
+        try {
+          const requestBody = {
             type: 'company_transfer',
             amount: amountNum,
-            bankName: selectedBankName,
-            companyName: selectedCompanyName,
-            notes: newTx.notes || 'حوالة لشركة'
+            notes: newTx.notes,
+            payment_method: txSourceType === 'bank' ? 'bank_transfer' : 'cash',
+            bank_id: txSourceType === 'bank' ? Number(newTx.bankId) : null,
+            company_id: Number(newTx.companyId)
+          };
+
+          const res = await fetch('/api/transactions', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(requestBody)
           });
 
-          if (data.transaction) {
-            handlePrintReceipt(data.transaction);
+          const data = await res.json();
+          if (res.ok) {
+            const selectedBankName = txSourceType === 'bank'
+              ? (banks.find(b => b.id === Number(newTx.bankId))?.name || 'البنك المصدر')
+              : 'الخزينة المباشرة';
+            const selectedCompanyName = companies.find(c => c.id === Number(newTx.companyId))?.name || 'الشركة المستلمة';
+
+            setTxSuccess({
+              type: 'company_transfer',
+              amount: amountNum,
+              bankName: selectedBankName,
+              companyName: selectedCompanyName,
+              notes: newTx.notes || 'حوالة لشركة'
+            });
+
+            if (data.transaction) {
+              handlePrintReceipt(data.transaction);
+            }
+
+            // Reset Form
+            setNewTx({ type: 'deposit', repId: '', bankId: '', amount: '', cashAmount: '', bankTransferAmount: '', notes: '', payment_method: 'cash' });
+            setTxSourceType('rep');
+            setSearchRepQuery('');
+
+            // Refresh Lists
+            loadDashboard();
+            loadReps();
+            loadAgencies();
+            loadBanks();
+            loadCompanies();
+            loadTransactions();
+            loadCarExpenses();
+          } else {
+            setTxError(data.error || 'حدث خطأ أثناء إرسال الحوالة');
           }
-
-          // Reset Form
-          setNewTx({ type: 'deposit', repId: '', bankId: '', amount: '', cashAmount: '', bankTransferAmount: '', notes: '', payment_method: 'cash' });
-          setTxSourceType('rep');
-          setSearchRepQuery('');
-
-          // Refresh Lists
-          loadDashboard();
-          loadReps();
-          loadAgencies();
-          loadBanks();
-          loadCompanies();
-          loadTransactions();
-          loadCarExpenses();
-        } else {
-          setTxError(data.error || 'حدث خطأ أثناء إرسال الحوالة');
+        } catch (err) {
+          setTxError('تعذر الاتصال بالسيرفر');
         }
-      } catch (err) {
-        setTxError('تعذر الاتصال بالسيرفر');
-      }
-      return;
-    }
-
-    // Check if we are doing an exchange
-    if (newTx.type === 'exchange') {
-      const i200 = Number(incomingDenominations.denom_200) || 0;
-      const i100 = Number(incomingDenominations.denom_100) || 0;
-      const i50 = Number(incomingDenominations.denom_50) || 0;
-      const i20 = Number(incomingDenominations.denom_20) || 0;
-      const i10 = Number(incomingDenominations.denom_10) || 0;
-      const i5 = Number(incomingDenominations.denom_5) || 0;
-      const i1 = Number(incomingDenominations.denom_1) || 0;
-
-      const o200 = Number(outgoingDenominations.denom_200) || 0;
-      const o100 = Number(outgoingDenominations.denom_100) || 0;
-      const o50 = Number(outgoingDenominations.denom_50) || 0;
-      const o20 = Number(outgoingDenominations.denom_20) || 0;
-      const o10 = Number(outgoingDenominations.denom_10) || 0;
-      const o5 = Number(outgoingDenominations.denom_5) || 0;
-      const o1 = Number(outgoingDenominations.denom_1) || 0;
-
-      const incomingTotal = (i200 * 200) + (i100 * 100) + (i50 * 50) + (i20 * 20) + (i10 * 10) + (i5 * 5) + (i1 * 1);
-      const outgoingTotal = (o200 * 200) + (o100 * 100) + (o50 * 50) + (o20 * 20) + (o10 * 10) + (o5 * 5) + (o1 * 1);
-
-      if (incomingTotal <= 0) {
-        const msg = 'يرجى إدخال فئات صحيحة للتسوية والتبديل';
-        setTxError(msg);
-        alert(msg);
         return;
       }
 
-      if (incomingTotal !== outgoingTotal) {
-        const msg = `قيمة الفئات المستلمة (${incomingTotal.toLocaleString()} ج.م) لا تطابق قيمة الفئات المسلمة (${outgoingTotal.toLocaleString()} ج.م)!`;
-        setTxError(msg);
-        alert(msg);
-        return;
-      }
+      // Check if we are doing an exchange
+      if (newTx.type === 'exchange') {
+        const i200 = Number(incomingDenominations.denom_200) || 0;
+        const i100 = Number(incomingDenominations.denom_100) || 0;
+        const i50 = Number(incomingDenominations.denom_50) || 0;
+        const i20 = Number(incomingDenominations.denom_20) || 0;
+        const i10 = Number(incomingDenominations.denom_10) || 0;
+        const i5 = Number(incomingDenominations.denom_5) || 0;
+        const i1 = Number(incomingDenominations.denom_1) || 0;
 
-      try {
-        const requestBody = {
-          type: 'exchange',
-          amount: incomingTotal,
-          notes: newTx.notes || 'تسوية فئات الخزينة',
-          rep_id: newTx.repId || null,
-          incomingDenominations,
-          outgoingDenominations
-        };
+        const o200 = Number(outgoingDenominations.denom_200) || 0;
+        const o100 = Number(outgoingDenominations.denom_100) || 0;
+        const o50 = Number(outgoingDenominations.denom_50) || 0;
+        const o20 = Number(outgoingDenominations.denom_20) || 0;
+        const o10 = Number(outgoingDenominations.denom_10) || 0;
+        const o5 = Number(outgoingDenominations.denom_5) || 0;
+        const o1 = Number(outgoingDenominations.denom_1) || 0;
 
-        const res = await fetch('/api/transactions', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(requestBody)
-        });
+        const incomingTotal = (i200 * 200) + (i100 * 100) + (i50 * 50) + (i20 * 20) + (i10 * 10) + (i5 * 5) + (i1 * 1);
+        const outgoingTotal = (o200 * 200) + (o100 * 100) + (o50 * 50) + (o20 * 20) + (o10 * 10) + (o5 * 5) + (o1 * 1);
 
-        const data = await res.json();
-        if (res.ok) {
-          setTxSuccess({
+        if (incomingTotal <= 0) {
+          const msg = 'يرجى إدخال فئات صحيحة للتسوية والتبديل';
+          setTxError(msg);
+          alert(msg);
+          return;
+        }
+
+        if (incomingTotal !== outgoingTotal) {
+          const msg = `قيمة الفئات المستلمة (${incomingTotal.toLocaleString()} ج.م) لا تطابق قيمة الفئات المسلمة (${outgoingTotal.toLocaleString()} ج.م)!`;
+          setTxError(msg);
+          alert(msg);
+          return;
+        }
+
+        try {
+          const requestBody = {
             type: 'exchange',
             amount: incomingTotal,
-            repName: newTx.repId ? (searchRepQuery || 'مندوب') : 'خزينة مباشرة',
-            notes: newTx.notes || 'تسوية فئات الخزينة'
+            notes: newTx.notes || 'تسوية فئات الخزينة',
+            rep_id: newTx.repId || null,
+            incomingDenominations,
+            outgoingDenominations
+          };
+
+          const res = await fetch('/api/transactions', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(requestBody)
           });
 
-          if (data.transaction) {
-            handlePrintReceipt(data.transaction);
-          }
+          const data = await res.json();
+          if (res.ok) {
+            setTxSuccess({
+              type: 'exchange',
+              amount: incomingTotal,
+              repName: newTx.repId ? (searchRepQuery || 'مندوب') : 'خزينة مباشرة',
+              notes: newTx.notes || 'تسوية فئات الخزينة'
+            });
 
-          // Reset Form
-          setNewTx({ type: 'deposit', repId: '', bankId: '', amount: '', cashAmount: '', bankTransferAmount: '', notes: '', payment_method: 'cash' });
-          setIncomingDenominations({ denom_200: 0, denom_100: 0, denom_50: 0, denom_20: 0, denom_10: 0, denom_5: 0, denom_1: 0 });
-          setOutgoingDenominations({ denom_200: 0, denom_100: 0, denom_50: 0, denom_20: 0, denom_10: 0, denom_5: 0, denom_1: 0 });
-          setSearchRepQuery('');
-          setTxSourceType('rep');
-
-          // Refresh Lists
-          loadDashboard();
-          loadReps();
-          loadAgencies();
-          loadBanks();
-          loadTransactions();
-          loadCarExpenses();
-        } else {
-          setTxError(data.error || 'حدث خطأ أثناء إتمام عملية التسوية');
-        }
-      } catch (err) {
-        setTxError('تعذر الاتصال بالسيرفر');
-      }
-      return;
-    }
-
-    // Check if we are doing a deposit or withdrawal
-    if (newTx.type === 'withdrawal' || txSourceType === 'bank') {
-      const amountNum = parseFloat(newTx.amount);
-      if (!newTx.amount || isNaN(amountNum) || amountNum <= 0) {
-        const msg = 'يرجى إدخال مبلغ صحيح أكبر من الصفر';
-        setTxError(msg);
-        alert(msg);
-        return;
-      }
-
-      if (newTx.type === 'withdrawal') {
-        if (txSourceType === 'bank') {
-          if (!newTx.bankId) {
-            const msg = 'يرجى اختيار الحساب البنكي المودَع فيه أولاً';
-            setTxError(msg);
-            alert(msg);
-            return;
-          }
-          if (newTx.agencyId) {
-            const selectedAgency = agencies.find(a => Number(a.id) === Number(newTx.agencyId));
-            const agencyBal = selectedAgency ? Number(selectedAgency.cash_balance || 0) : 0;
-            if (amountNum > agencyBal) {
-              const msg = `رصيد خزينة توكيل (${selectedAgency?.name || ''}) الحالي (${agencyBal.toLocaleString()} ج.م) غير كافٍ لإتمام عملية الإيداع بالبنك!`;
-              setTxError(msg);
-              alert(msg);
-              return;
+            if (data.transaction) {
+              handlePrintReceipt(data.transaction);
             }
+
+            // Reset Form
+            setNewTx({ type: 'deposit', repId: '', bankId: '', amount: '', cashAmount: '', bankTransferAmount: '', notes: '', payment_method: 'cash' });
+            setIncomingDenominations({ denom_200: 0, denom_100: 0, denom_50: 0, denom_20: 0, denom_10: 0, denom_5: 0, denom_1: 0 });
+            setOutgoingDenominations({ denom_200: 0, denom_100: 0, denom_50: 0, denom_20: 0, denom_10: 0, denom_5: 0, denom_1: 0 });
+            setSearchRepQuery('');
+            setTxSourceType('rep');
+
+            // Refresh Lists
+            loadDashboard();
+            loadReps();
+            loadAgencies();
+            loadBanks();
+            loadTransactions();
+            loadCarExpenses();
           } else {
-            if (amountNum > dashboardData.summary.safeBalance) {
-              const msg = `رصيد الخزينة العامة الحالي (${dashboardData.summary.safeBalance.toLocaleString()} ج.م) غير كافٍ لإتمام عملية الإيداع بالبنك!`;
-              setTxError(msg);
-              alert(msg);
-              return;
-            }
+            setTxError(data.error || 'حدث خطأ أثناء إتمام عملية التسوية');
           }
-        } else if (newTx.payment_method === 'bank_transfer') {
-          if (!newTx.bankId) {
-            const msg = 'يرجى اختيار الحساب البنكي المصدر للصرف أولاً';
-            setTxError(msg);
-            alert(msg);
-            return;
-          }
-          const selectedBank = banks.find(b => b.id === Number(newTx.bankId));
-          const bankBal = selectedBank ? Number(selectedBank.balance || 0) : 0;
-          if (amountNum > bankBal) {
-            const msg = `رصيد الحساب البنكي المحدد (${bankBal.toLocaleString()} ج.م) غير كافٍ لإتمام عملية الصرف!`;
-            setTxError(msg);
-            alert(msg);
-            return;
-          }
-        } else {
-          if (newTx.agencyId) {
-            const selectedAgency = agencies.find(a => Number(a.id) === Number(newTx.agencyId));
-            const agencyBal = selectedAgency ? Number(selectedAgency.cash_balance || 0) : 0;
-            if (amountNum > agencyBal) {
-              const msg = `رصيد خزينة توكيل (${selectedAgency?.name || ''}) الحالي (${agencyBal.toLocaleString()} ج.م) غير كافٍ لإتمام عملية الصرف!`;
-              setTxError(msg);
-              alert(msg);
-              return;
-            }
-          } else {
-            if (amountNum > dashboardData.summary.safeBalance) {
-              const msg = `رصيد الخزينة العامة الحالي (${dashboardData.summary.safeBalance.toLocaleString()} ج.م) غير كافٍ لإتمام عملية الصرف!`;
-              setTxError(msg);
-              alert(msg);
-              return;
-            }
-          }
+        } catch (err) {
+          setTxError('تعذر الاتصال بالسيرفر');
         }
-      }
-
-      if (newTx.type === 'withdrawal' && newTx.withdrawal_sub_type && newTx.withdrawal_sub_type.startsWith('car') && !newTx.carId) {
-        const msg = 'يرجى اختيار السيارة للمعاملات المتعلقة بالسيارة';
-        setTxError(msg);
-        alert(msg);
         return;
       }
 
-      // If we are doing a deposit from the bank, we need bankId
-      if (newTx.type === 'deposit' && txSourceType === 'bank' && !newTx.bankId) {
-        setTxError('يرجى اختيار الحساب البنكي المورِّد منه أولاً');
-        return;
-      }
-
-      // Validate denominations for bank deposits only
-      if (newTx.type === 'deposit' && txSourceType === 'bank') {
-        const calculatedTotal =
-          (Number(denominations.denom_200 || 0) * 200) +
-          (Number(denominations.denom_100 || 0) * 100) +
-          (Number(denominations.denom_50 || 0) * 50) +
-          (Number(denominations.denom_20 || 0) * 20) +
-          (Number(denominations.denom_10 || 0) * 10) +
-          (Number(denominations.denom_5 || 0) * 5) +
-          (Number(denominations.denom_1 || 0) * 1);
-        if (isNaN(calculatedTotal) || Math.abs(calculatedTotal - amountNum) > 0.01) {
-          const msg = `مجموع الفئات النقدية المحددة هو (${(calculatedTotal || 0).toLocaleString()} ج.م) ولكنه لا يطابق قيمة المبلغ المطلوب (${amountNum.toLocaleString()} ج.م)!`;
+      // Check if we are doing a deposit or withdrawal
+      if (newTx.type === 'withdrawal' || txSourceType === 'bank') {
+        const amountNum = parseFloat(newTx.amount);
+        if (!newTx.amount || isNaN(amountNum) || amountNum <= 0) {
+          const msg = 'يرجى إدخال مبلغ صحيح أكبر من الصفر';
           setTxError(msg);
           alert(msg);
           return;
         }
-      }
-
-      try {
-        let calculatedPaymentMethod = 'cash';
-        if (newTx.type === 'deposit') {
-          calculatedPaymentMethod = txSourceType === 'bank' ? 'bank_transfer' : 'cash';
-        } else if (newTx.type === 'withdrawal') {
-          calculatedPaymentMethod = (txSourceType !== 'bank' && newTx.payment_method === 'bank_transfer') ? 'bank_transfer' : 'cash';
-        }
-
-        const requestBody = {
-          type: newTx.type,
-          amount: amountNum,
-          notes: newTx.notes,
-          payment_method: calculatedPaymentMethod
-        };
 
         if (newTx.type === 'withdrawal') {
-          requestBody.withdrawal_sub_type = newTx.withdrawal_sub_type || null;
-          if (newTx.withdrawal_sub_type && newTx.withdrawal_sub_type.startsWith('car')) {
-            requestBody.car_id = newTx.carId ? Number(newTx.carId) : null;
+          if (txSourceType === 'bank') {
+            if (!newTx.bankId) {
+              const msg = 'يرجى اختيار الحساب البنكي المودَع فيه أولاً';
+              setTxError(msg);
+              alert(msg);
+              return;
+            }
+            if (newTx.agencyId) {
+              const selectedAgency = agencies.find(a => Number(a.id) === Number(newTx.agencyId));
+              const agencyBal = selectedAgency ? Number(selectedAgency.cash_balance || 0) : 0;
+              if (amountNum > agencyBal) {
+                const msg = `رصيد خزينة توكيل (${selectedAgency?.name || ''}) الحالي (${agencyBal.toLocaleString()} ج.م) غير كافٍ لإتمام عملية الإيداع بالبنك!`;
+                setTxError(msg);
+                alert(msg);
+                return;
+              }
+            } else {
+              if (amountNum > dashboardData.summary.safeBalance) {
+                const msg = `رصيد الخزينة العامة الحالي (${dashboardData.summary.safeBalance.toLocaleString()} ج.م) غير كافٍ لإتمام عملية الإيداع بالبنك!`;
+                setTxError(msg);
+                alert(msg);
+                return;
+              }
+            }
+          } else if (newTx.payment_method === 'bank_transfer') {
+            if (!newTx.bankId) {
+              const msg = 'يرجى اختيار الحساب البنكي المصدر للصرف أولاً';
+              setTxError(msg);
+              alert(msg);
+              return;
+            }
+            const selectedBank = banks.find(b => b.id === Number(newTx.bankId));
+            const bankBal = selectedBank ? Number(selectedBank.balance || 0) : 0;
+            if (amountNum > bankBal) {
+              const msg = `رصيد الحساب البنكي المحدد (${bankBal.toLocaleString()} ج.م) غير كافٍ لإتمام عملية الصرف!`;
+              setTxError(msg);
+              alert(msg);
+              return;
+            }
+          } else {
+            if (newTx.agencyId) {
+              const selectedAgency = agencies.find(a => Number(a.id) === Number(newTx.agencyId));
+              const agencyBal = selectedAgency ? Number(selectedAgency.cash_balance || 0) : 0;
+              if (amountNum > agencyBal) {
+                const msg = `رصيد خزينة توكيل (${selectedAgency?.name || ''}) الحالي (${agencyBal.toLocaleString()} ج.م) غير كافٍ لإتمام عملية الصرف!`;
+                setTxError(msg);
+                alert(msg);
+                return;
+              }
+            } else {
+              if (amountNum > dashboardData.summary.safeBalance) {
+                const msg = `رصيد الخزينة العامة الحالي (${dashboardData.summary.safeBalance.toLocaleString()} ج.م) غير كافٍ لإتمام عملية الصرف!`;
+                setTxError(msg);
+                alert(msg);
+                return;
+              }
+            }
           }
         }
 
-        if (txSourceType === 'rep') {
-          requestBody.rep_id = newTx.repId || null;
-        } else if (txSourceType === 'bank') {
-          requestBody.bank_id = newTx.bankId || null;
-          requestBody.agency_id = newTx.agencyId ? Number(newTx.agencyId) : null;
-        } else if (txSourceType === 'direct') {
-          requestBody.agency_id = newTx.agencyId ? Number(newTx.agencyId) : null;
-        }
-
-        if (newTx.bankId) {
-          requestBody.bank_id = Number(newTx.bankId);
-        }
-
-        // Include denominations for cash deposits
-        requestBody.denominations = newTx.type === 'deposit' ? denominations : null;
-
-        const res = await fetch('/api/transactions', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(requestBody)
-        });
-
-        const data = await res.json();
-        if (res.ok) {
-          let partyName = 'خزينة مباشرة';
-          if (txSourceType === 'rep') {
-            partyName = searchRepQuery || 'خزينة مباشرة';
-          } else if (txSourceType === 'bank') {
-            const selectedBankName = banks.find(b => b.id === Number(newTx.bankId))?.name || 'حساب بنكي';
-            partyName = selectedBankName;
-          }
-
-          setTxSuccess({
-            type: newTx.type,
-            amount: amountNum,
-            repName: partyName,
-            notes: newTx.notes
-          });
-
-          if (data.transaction) {
-            handlePrintReceipt(data.transaction);
-          }
-
-          // Reset Form
-          setNewTx({ type: 'deposit', repId: '', bankId: '', toBankId: '', companyId: '', carId: '', agencyId: '', amount: '', cashAmount: '', bankTransferAmount: '', notes: '', payment_method: 'cash', withdrawal_sub_type: '' });
-          setTxSourceType('rep');
-          setDenominations({
-            denom_200: 0,
-            denom_100: 0,
-            denom_50: 0,
-            denom_20: 0,
-            denom_10: 0,
-            denom_5: 0,
-            denom_1: 0
-          });
-          setSearchRepQuery('');
-          setReceiptImageBank(null);
-
-          // Refresh Lists
-          loadDashboard();
-          loadReps();
-          loadAgencies();
-          loadBanks();
-          loadTransactions();
-          loadCarExpenses();
-        } else {
-          setTxError(data.error || 'حدث خطأ أثناء إتمام العملية');
-        }
-      } catch (err) {
-        setTxError('تعذر الاتصال بالسيرفر');
-      }
-    } else {
-      // DEPOSIT WITH POTENTIAL SPLIT (CASH + BANK TRANSFER)
-      const cashAmt = parseFloat(newTx.cashAmount) || 0;
-      const bankAmt = parseFloat(newTx.bankTransferAmount) || 0;
-      const totalAmt = cashAmt + bankAmt;
-
-      if (totalAmt <= 0) {
-        setTxError('يرجى إدخال مبلغ صحيح للتوريد النقدي أو التحويل البنكي');
-        return;
-      }
-
-      // If rep source type, require representative selection
-      if (txSourceType === 'rep' && !newTx.repId) {
-        setTxError('يرجى اختيار المندوب أولاً');
-        return;
-      }
-
-      // If bank transfer amount is filled, require bank ID
-      if (bankAmt > 0 && !newTx.bankId) {
-        setTxError('يرجى اختيار الحساب البنكي للتوريد بالتحويل');
-        return;
-      }
-
-      // If cash amount is filled, validate denominations match
-      if (cashAmt > 0) {
-        const calculatedTotal =
-          (Number(denominations.denom_200 || 0) * 200) +
-          (Number(denominations.denom_100 || 0) * 100) +
-          (Number(denominations.denom_50 || 0) * 50) +
-          (Number(denominations.denom_20 || 0) * 20) +
-          (Number(denominations.denom_10 || 0) * 10) +
-          (Number(denominations.denom_5 || 0) * 5) +
-          (Number(denominations.denom_1 || 0) * 1);
-        if (isNaN(calculatedTotal) || Math.abs(calculatedTotal - cashAmt) > 0.01) {
-          const msg = `مجموع الفئات النقدية المحددة هو (${(calculatedTotal || 0).toLocaleString()} ج.م) ولكنه لا يطابق قيمة المبلغ النقدي المطلوب توريده (${cashAmt.toLocaleString()} ج.م)!`;
+        if (newTx.type === 'withdrawal' && newTx.withdrawal_sub_type && newTx.withdrawal_sub_type.startsWith('car') && !newTx.carId) {
+          const msg = 'يرجى اختيار السيارة للمعاملات المتعلقة بالسيارة';
           setTxError(msg);
           alert(msg);
           return;
         }
-      }
 
-      try {
-        const requestBody = {
-          type: 'deposit',
-          rep_id: txSourceType === 'rep' ? (newTx.repId || null) : null,
-          bank_id: bankAmt > 0 ? (newTx.bankId || null) : null,
-          cash_amount: cashAmt,
-          bank_transfer_amount: bankAmt,
-          notes: newTx.notes,
-          denominations: cashAmt > 0 ? denominations : null,
-          receipt_image_bank: bankAmt > 0 ? receiptImageBank : null
-        };
-
-        const res = await fetch('/api/transactions', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(requestBody)
-        });
-
-        const data = await res.json();
-        if (res.ok) {
-          let partyName = 'خزينة مباشرة';
-          if (txSourceType === 'rep') {
-            partyName = searchRepQuery || 'خزينة مباشرة';
-          }
-
-          setTxSuccess({
-            type: 'deposit',
-            amount: totalAmt,
-            cashAmount: cashAmt,
-            bankTransferAmount: bankAmt,
-            repName: partyName,
-            notes: newTx.notes
-          });
-
-          if (data.transactions && data.transactions.length > 0) {
-            data.transactions.forEach(tx => {
-              handlePrintReceipt(tx);
-            });
-          }
-
-          // Reset Form
-          setNewTx({ type: 'deposit', repId: '', bankId: '', amount: '', cashAmount: '', bankTransferAmount: '', notes: '', payment_method: 'cash' });
-          setTxSourceType('rep');
-          setDenominations({
-            denom_200: 0,
-            denom_100: 0,
-            denom_50: 0,
-            denom_20: 0,
-            denom_10: 0,
-            denom_5: 0,
-            denom_1: 0
-          });
-          setSearchRepQuery('');
-          setReceiptImageBank(null);
-
-          // Refresh Lists
-          loadDashboard();
-          loadReps();
-          loadAgencies();
-          loadBanks();
-          loadTransactions();
-          loadCarExpenses();
-        } else {
-          setTxError(data.error || 'حدث خطأ أثناء إتمام العملية');
+        // If we are doing a deposit from the bank, we need bankId
+        if (newTx.type === 'deposit' && txSourceType === 'bank' && !newTx.bankId) {
+          setTxError('يرجى اختيار الحساب البنكي المورِّد منه أولاً');
+          return;
         }
-      } catch (err) {
-        setTxError('تعذر الاتصال بالسيرفر');
+
+        // Validate denominations for bank deposits only
+        if (newTx.type === 'deposit' && txSourceType === 'bank') {
+          const calculatedTotal =
+            (Number(denominations.denom_200 || 0) * 200) +
+            (Number(denominations.denom_100 || 0) * 100) +
+            (Number(denominations.denom_50 || 0) * 50) +
+            (Number(denominations.denom_20 || 0) * 20) +
+            (Number(denominations.denom_10 || 0) * 10) +
+            (Number(denominations.denom_5 || 0) * 5) +
+            (Number(denominations.denom_1 || 0) * 1);
+          if (isNaN(calculatedTotal) || Math.abs(calculatedTotal - amountNum) > 0.01) {
+            const msg = `مجموع الفئات النقدية المحددة هو (${(calculatedTotal || 0).toLocaleString()} ج.م) ولكنه لا يطابق قيمة المبلغ المطلوب (${amountNum.toLocaleString()} ج.م)!`;
+            setTxError(msg);
+            alert(msg);
+            return;
+          }
+        }
+
+        try {
+          let calculatedPaymentMethod = 'cash';
+          if (newTx.type === 'deposit') {
+            calculatedPaymentMethod = txSourceType === 'bank' ? 'bank_transfer' : 'cash';
+          } else if (newTx.type === 'withdrawal') {
+            calculatedPaymentMethod = (txSourceType !== 'bank' && newTx.payment_method === 'bank_transfer') ? 'bank_transfer' : 'cash';
+          }
+
+          const requestBody = {
+            type: newTx.type,
+            amount: amountNum,
+            notes: newTx.notes,
+            payment_method: calculatedPaymentMethod
+          };
+
+          if (newTx.type === 'withdrawal') {
+            requestBody.withdrawal_sub_type = newTx.withdrawal_sub_type || null;
+            if (newTx.withdrawal_sub_type && newTx.withdrawal_sub_type.startsWith('car')) {
+              requestBody.car_id = newTx.carId ? Number(newTx.carId) : null;
+            }
+          }
+
+          if (txSourceType === 'rep') {
+            requestBody.rep_id = newTx.repId || null;
+          } else if (txSourceType === 'bank') {
+            requestBody.bank_id = newTx.bankId || null;
+            requestBody.agency_id = newTx.agencyId ? Number(newTx.agencyId) : null;
+          } else if (txSourceType === 'direct') {
+            requestBody.agency_id = newTx.agencyId ? Number(newTx.agencyId) : null;
+          }
+
+          if (newTx.bankId) {
+            requestBody.bank_id = Number(newTx.bankId);
+          }
+
+          // Include denominations for cash deposits
+          requestBody.denominations = newTx.type === 'deposit' ? denominations : null;
+
+          const res = await fetch('/api/transactions', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(requestBody)
+          });
+
+          const data = await res.json();
+          if (res.ok) {
+            let partyName = 'خزينة مباشرة';
+            if (txSourceType === 'rep') {
+              partyName = searchRepQuery || 'خزينة مباشرة';
+            } else if (txSourceType === 'bank') {
+              const selectedBankName = banks.find(b => b.id === Number(newTx.bankId))?.name || 'حساب بنكي';
+              partyName = selectedBankName;
+            }
+
+            setTxSuccess({
+              type: newTx.type,
+              amount: amountNum,
+              repName: partyName,
+              notes: newTx.notes
+            });
+
+            if (data.transaction) {
+              handlePrintReceipt(data.transaction);
+            }
+
+            // Reset Form
+            setNewTx({ type: 'deposit', repId: '', bankId: '', toBankId: '', companyId: '', carId: '', agencyId: '', amount: '', cashAmount: '', bankTransferAmount: '', notes: '', payment_method: 'cash', withdrawal_sub_type: '' });
+            setTxSourceType('rep');
+            setDenominations({
+              denom_200: 0,
+              denom_100: 0,
+              denom_50: 0,
+              denom_20: 0,
+              denom_10: 0,
+              denom_5: 0,
+              denom_1: 0
+            });
+            setSearchRepQuery('');
+            setReceiptImageBank(null);
+
+            // Refresh Lists
+            loadDashboard();
+            loadReps();
+            loadAgencies();
+            loadBanks();
+            loadTransactions();
+            loadCarExpenses();
+          } else {
+            setTxError(data.error || 'حدث خطأ أثناء إتمام العملية');
+          }
+        } catch (err) {
+          setTxError('تعذر الاتصال بالسيرفر');
+        }
+      } else {
+        // DEPOSIT WITH POTENTIAL SPLIT (CASH + BANK TRANSFER)
+        const cashAmt = parseFloat(newTx.cashAmount) || 0;
+        const bankAmt = parseFloat(newTx.bankTransferAmount) || 0;
+        const totalAmt = cashAmt + bankAmt;
+
+        if (totalAmt <= 0) {
+          setTxError('يرجى إدخال مبلغ صحيح للتوريد النقدي أو التحويل البنكي');
+          return;
+        }
+
+        // If rep source type, require representative selection
+        if (txSourceType === 'rep' && !newTx.repId) {
+          setTxError('يرجى اختيار المندوب أولاً');
+          return;
+        }
+
+        // If bank transfer amount is filled, require bank ID
+        if (bankAmt > 0 && !newTx.bankId) {
+          setTxError('يرجى اختيار الحساب البنكي للتوريد بالتحويل');
+          return;
+        }
+
+        // If cash amount is filled, validate denominations match
+        if (cashAmt > 0) {
+          const calculatedTotal =
+            (Number(denominations.denom_200 || 0) * 200) +
+            (Number(denominations.denom_100 || 0) * 100) +
+            (Number(denominations.denom_50 || 0) * 50) +
+            (Number(denominations.denom_20 || 0) * 20) +
+            (Number(denominations.denom_10 || 0) * 10) +
+            (Number(denominations.denom_5 || 0) * 5) +
+            (Number(denominations.denom_1 || 0) * 1);
+          if (isNaN(calculatedTotal) || Math.abs(calculatedTotal - cashAmt) > 0.01) {
+            const msg = `مجموع الفئات النقدية المحددة هو (${(calculatedTotal || 0).toLocaleString()} ج.م) ولكنه لا يطابق قيمة المبلغ النقدي المطلوب توريده (${cashAmt.toLocaleString()} ج.م)!`;
+            setTxError(msg);
+            alert(msg);
+            return;
+          }
+        }
+
+        try {
+          const requestBody = {
+            type: 'deposit',
+            rep_id: txSourceType === 'rep' ? (newTx.repId || null) : null,
+            bank_id: bankAmt > 0 ? (newTx.bankId || null) : null,
+            cash_amount: cashAmt,
+            bank_transfer_amount: bankAmt,
+            notes: newTx.notes,
+            denominations: cashAmt > 0 ? denominations : null,
+            receipt_image_bank: bankAmt > 0 ? receiptImageBank : null
+          };
+
+          const res = await fetch('/api/transactions', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(requestBody)
+          });
+
+          const data = await res.json();
+          if (res.ok) {
+            let partyName = 'خزينة مباشرة';
+            if (txSourceType === 'rep') {
+              partyName = searchRepQuery || 'خزينة مباشرة';
+            }
+
+            setTxSuccess({
+              type: 'deposit',
+              amount: totalAmt,
+              cashAmount: cashAmt,
+              bankTransferAmount: bankAmt,
+              repName: partyName,
+              notes: newTx.notes
+            });
+
+            if (data.transactions && data.transactions.length > 0) {
+              data.transactions.forEach(tx => {
+                handlePrintReceipt(tx);
+              });
+            }
+
+            // Reset Form
+            setNewTx({ type: 'deposit', repId: '', bankId: '', amount: '', cashAmount: '', bankTransferAmount: '', notes: '', payment_method: 'cash' });
+            setTxSourceType('rep');
+            setDenominations({
+              denom_200: 0,
+              denom_100: 0,
+              denom_50: 0,
+              denom_20: 0,
+              denom_10: 0,
+              denom_5: 0,
+              denom_1: 0
+            });
+            setSearchRepQuery('');
+            setReceiptImageBank(null);
+
+            // Refresh Lists
+            loadDashboard();
+            loadReps();
+            loadAgencies();
+            loadBanks();
+            loadTransactions();
+            loadCarExpenses();
+          } else {
+            setTxError(data.error || 'حدث خطأ أثناء إتمام العملية');
+          }
+        } catch (err) {
+          setTxError('تعذر الاتصال بالسيرفر');
+        }
       }
-    }
     } finally {
       setTxSubmitting(false);
     }
@@ -2632,11 +2664,11 @@ ${tx.notes ? `<div class="notes-box"><strong>ملاحظات:</strong>${tx.notes}
                 <td>{rep.phone || '—'}</td>
                 <td>
                   <span style={{ fontSize: '0.85rem', fontWeight: 600, color: 'var(--text-secondary)' }}>
-                    {rep.allow_multi_location || rep.classification === 'driver' || rep.classification === 'retail_rep' || rep.classification === 'wholesale_rep' 
-                      ? '🗺️ كافة الفروع والمواقع' 
-                      : rep.assigned_work_zone_name 
-                      ? `📍 ${rep.assigned_work_zone_name}` 
-                      : '⚠️ غير محدد'}
+                    {rep.allow_multi_location || rep.classification === 'driver' || rep.classification === 'retail_rep' || rep.classification === 'wholesale_rep'
+                      ? '🗺️ كافة الفروع والمواقع'
+                      : rep.assigned_work_zone_name
+                        ? `📍 ${rep.assigned_work_zone_name}`
+                        : '⚠️ غير محدد'}
                   </span>
                 </td>
                 <td>
@@ -3083,586 +3115,328 @@ ${tx.notes ? `<div class="notes-box"><strong>ملاحظات:</strong>${tx.notes}
             </div>
           )}
 
-      {/* DASHBOARD TAB */}
-      {activeTab === 'dashboard' && (
-        <>
-          <AnalyticsCharts />
-          {/* INITIAL BALANCE BANNER - AUTO CALCULATION */}
-          {currentUser.role === 'manager' && !dashboardData.summary.safeInitialBalanceSet && (
-            <div style={{
-              background: 'linear-gradient(135deg, rgba(245, 158, 11, 0.15) 0%, rgba(217, 119, 6, 0.08) 100%)',
-              border: '2px solid rgba(245, 158, 11, 0.35)',
-              borderRadius: '20px',
-              padding: '1.75rem 2rem',
-              marginBottom: '1.5rem',
-              position: 'relative',
-              overflow: 'hidden'
-            }}>
-              <div style={{ position: 'relative', zIndex: 1 }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', marginBottom: '0.5rem' }}>
-                  <span style={{ fontSize: '1.8rem' }}>🔢</span>
-                  <h3 style={{ fontSize: '1.25rem', fontWeight: 800, color: '#f59e0b', margin: 0 }}>تهيئة الخزنة العامة تلقائياً من الحركات</h3>
-                </div>
-                <p style={{ fontSize: '0.88rem', color: 'var(--text-secondary)', marginBottom: '1.5rem', lineHeight: '1.7' }}>
-                  النظام سيقوم بحساب <strong style={{ color: '#fbbf24' }}>رصيد الخزنة الحالي والفئات النقدية تلقائياً</strong> من خلال جمع وطرح جميع عمليات الإيداع والصرف المسجلة بالنظام مع فئاتها النقدية — بدون أي إدخال يدوي.
-                </p>
-
-                {/* زر الحساب التلقائي */}
-                {!autoInitResult && (
-                  <div style={{ textAlign: 'center', padding: '1rem 0' }}>
-                    <button
-                      onClick={handleAutoInitializeSafe}
-                      disabled={initialBalanceLoading}
-                      style={{
-                        background: initialBalanceLoading ? 'rgba(245,158,11,0.4)' : 'linear-gradient(135deg, #f59e0b 0%, #d97706 100%)',
-                        border: 'none',
-                        borderRadius: '14px',
-                        padding: '1rem 2.5rem',
-                        color: '#fff',
-                        fontWeight: 800,
-                        cursor: initialBalanceLoading ? 'not-allowed' : 'pointer',
-                        fontSize: '1.05rem',
-                        letterSpacing: '0.03em',
-                        boxShadow: '0 4px 20px rgba(245,158,11,0.35)',
-                        transition: 'all 0.2s ease',
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: '0.6rem'
-                      }}
-                    >
-                      {initialBalanceLoading ? (
-                        <><span style={{ fontSize: '1.3rem', animation: 'spin 1s linear infinite' }}>⚙️</span> جاري الحساب التلقائي...</>
-                      ) : (
-                        <><span style={{ fontSize: '1.3rem' }}>🔄</span> احسب وهيئ الخزنة تلقائياً من الحركات</>
-                      )}
-                    </button>
-                    <div style={{ marginTop: '0.75rem', fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
-                      ⚡ سيتم حساب كل فئة نقدية (200، 100، 50...) من مجموع جميع الحركات المسجلة
-                    </div>
-                  </div>
-                )}
-
-                {/* نتيجة الحساب التلقائي */}
-                {autoInitResult && (
-                  <div style={{
-                    background: 'rgba(16,185,129,0.1)',
-                    border: '1px solid rgba(16,185,129,0.35)',
-                    borderRadius: '12px',
-                    padding: '1.25rem'
-                  }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '1rem', color: '#34d399', fontWeight: 800, fontSize: '1rem' }}>
-                      <span>✅</span>
-                      <span>تم تهيئة الخزنة بنجاح — الفئات النقدية الحالية محتسبة من الحركات:</span>
-                    </div>
-                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.6rem', marginBottom: '1rem' }}>
-                      {[200, 100, 50, 20, 10, 5, 1].map(d => {
-                        const count = autoInitResult.currentDenoms[`denom_${d}`] || 0;
-                        return (
-                          <div key={d} style={{
-                            background: count > 0 ? 'rgba(16,185,129,0.15)' : 'rgba(255,255,255,0.04)',
-                            border: count > 0 ? '1px solid rgba(16,185,129,0.4)' : '1px solid rgba(255,255,255,0.08)',
-                            borderRadius: '10px',
-                            padding: '0.5rem 0.9rem',
-                            textAlign: 'center',
-                            opacity: count > 0 ? 1 : 0.5
-                          }}>
-                            <div style={{ fontSize: '0.75rem', color: '#6ee7b7', marginBottom: '0.2rem' }}>{d} ج.م</div>
-                            <div style={{ fontSize: '1.1rem', fontWeight: 700, color: '#fff' }}>{count.toLocaleString()}</div>
-                            <div style={{ fontSize: '0.7rem', color: '#a7f3d0' }}>{(count * d).toLocaleString()} ج.م</div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                    <div style={{ fontSize: '1rem', fontWeight: 800, color: '#f59e0b' }}>
-                      💰 إجمالي الرصيد النقدي الحالي: <span style={{ color: '#fff', fontSize: '1.3rem' }}>{(autoInitResult.netBalanceFromTransactions || 0).toLocaleString('en-US', { minimumFractionDigits: 2 })}</span> ج.م
-                    </div>
-                  </div>
-                )}
-
-                {initialBalanceError && (
-                  <div style={{ marginTop: '0.75rem', color: '#ef4444', fontSize: '0.85rem', fontWeight: 600 }}>
-                    ⚠️ {initialBalanceError}
-                  </div>
-                )}
-              </div>
-            </div>
-          )}
-          {/* ===== TWO MAIN BALANCE HEROES ===== */}
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1.5rem', marginBottom: '1.5rem' }}>
-            {/* CASH SAFE BALANCE */}
-            <div style={{
-              background: 'linear-gradient(135deg, rgba(16,185,129,0.15) 0%, rgba(5,150,105,0.08) 100%)',
-              border: '2px solid rgba(16,185,129,0.35)',
-              borderRadius: '20px', padding: '2rem',
-              position: 'relative', overflow: 'hidden'
-            }}>
-              <div style={{ position: 'absolute', top: '-20px', left: '-20px', width: '120px', height: '120px', background: 'rgba(16,185,129,0.08)', borderRadius: '50%' }} />
-              <div style={{ position: 'relative' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', marginBottom: '0.75rem' }}>
-                  <span style={{ fontSize: '1.8rem' }}>🏦</span>
-                  <span style={{ fontSize: '0.9rem', fontWeight: 700, color: '#34d399', textTransform: 'uppercase', letterSpacing: '0.08em' }}>الخزنة العامة (رصيد الخزينة النقدي الحالي)</span>
-                </div>
-                <div style={{ fontSize: '2.8rem', fontWeight: 900, color: '#10b981', letterSpacing: '-1px', lineHeight: 1, marginBottom: '0.5rem' }}>
-                  {(dashboardData.summary.cashSafeBalance ?? dashboardData.summary.safeBalance).toLocaleString('en-US', { minimumFractionDigits: 2 })}
-                  <span style={{ fontSize: '1rem', fontWeight: 400, color: '#6ee7b7', marginRight: '0.4rem' }}>ج.م</span>
-                </div>
-                <div style={{ display: 'flex', gap: '1.5rem', marginTop: '1rem' }}>
-                  <div style={{ textAlign: 'center' }}>
-                    <div style={{ fontSize: '0.72rem', color: '#6ee7b7', marginBottom: '0.2rem' }}>إجمالي الوارد نقدي</div>
-                    <div style={{ fontSize: '1.1rem', fontWeight: 700, color: '#10b981' }}>{(dashboardData.summary.cashDeposits ?? dashboardData.summary.totalDeposits).toLocaleString('en-US', { minimumFractionDigits: 2 })} ج.م</div>
-                  </div>
-                  <div style={{ width: '1px', background: 'rgba(16,185,129,0.25)' }} />
-                  <div style={{ textAlign: 'center' }}>
-                    <div style={{ fontSize: '0.72rem', color: '#fca5a5', marginBottom: '0.2rem' }}>إجمالي المصروف</div>
-                    <div style={{ fontSize: '1.1rem', fontWeight: 700, color: '#f43f5e' }}>{dashboardData.summary.totalWithdrawals.toLocaleString('en-US', { minimumFractionDigits: 2 })} ج.م</div>
-                  </div>
-                </div>
-                {dashboardData.summary.safeDenominations && (
-                  <div style={{ marginTop: '1.25rem', paddingTop: '1rem', borderTop: '1px dashed rgba(16,185,129,0.25)' }}>
-                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.6rem' }}>
-                      <div style={{ fontSize: '0.8rem', fontWeight: 700, color: '#6ee7b7' }}>💵 تفاصيل الفئات النقدية بالخزينة:</div>
-                      {!dashboardData.summary.denomsMatchBalance && (
-                        <div style={{ fontSize: '0.7rem', color: '#fbbf24', background: 'rgba(245,158,11,0.1)', border: '1px solid rgba(245,158,11,0.25)', borderRadius: '6px', padding: '0.2rem 0.5rem' }}>
-                          ⚠️ جزء من الحركات بدون فئات
-                        </div>
-                      )}
-                    </div>
-                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem' }}>
-                      {[200, 100, 50, 20, 10, 5, 1].map(denom => {
-                        const count = dashboardData.summary.safeDenominations[`denom_${denom}`] || 0;
-                        return (
-                          <div key={denom} style={{
-                            background: 'rgba(16,185,129,0.12)',
-                            border: count > 0 ? '1px solid rgba(16,185,129,0.4)' : '1px solid rgba(255,255,255,0.06)',
-                            borderRadius: '8px',
-                            padding: '0.4rem 0.6rem',
-                            fontSize: '0.78rem',
-                            display: 'flex',
-                            alignItems: 'center',
-                            gap: '0.4rem',
-                            opacity: count > 0 ? 1 : 0.45
-                          }}>
-                            <span style={{ fontWeight: 600, color: '#34d399' }}>{denom} ج.م</span>
-                            <span style={{ color: 'var(--text-secondary)' }}>×</span>
-                            <strong style={{ color: '#fff', fontSize: '0.85rem' }}>{count.toLocaleString()}</strong>
-                          </div>
-                        );
-                      })}
-                    </div>
-                    {!dashboardData.summary.denomsMatchBalance && (
-                      <div style={{ marginTop: '0.5rem', fontSize: '0.72rem', color: '#9ca3af', fontStyle: 'italic' }}>
-                        * الأعداد أعلاه من الحركات المسجلة بفئات فقط — الرصيد الصحيح هو {(dashboardData.summary.cashSafeBalance || 0).toLocaleString('en-US', { minimumFractionDigits: 2 })} ج.م
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                {/* PERMANENT REAL-TIME AUDIT CHECK BADGE */}
+          {/* DASHBOARD TAB */}
+          {activeTab === 'dashboard' && (
+            <>
+              <AnalyticsCharts />
+              {/* INITIAL BALANCE BANNER - AUTO CALCULATION */}
+              {currentUser.role === 'manager' && !dashboardData.summary.safeInitialBalanceSet && (
                 <div style={{
-                  marginTop: '1rem',
-                  padding: '0.6rem 0.8rem',
-                  borderRadius: '10px',
-                  background: dashboardData.summary.isAuditMatched ? 'rgba(16,185,129,0.12)' : 'rgba(245,158,11,0.12)',
-                  border: dashboardData.summary.isAuditMatched ? '1px solid rgba(16,185,129,0.35)' : '1px solid rgba(245,158,11,0.35)',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  fontSize: '0.8rem'
+                  background: 'linear-gradient(135deg, rgba(245, 158, 11, 0.15) 0%, rgba(217, 119, 6, 0.08) 100%)',
+                  border: '2px solid rgba(245, 158, 11, 0.35)',
+                  borderRadius: '20px',
+                  padding: '1.75rem 2rem',
+                  marginBottom: '1.5rem',
+                  position: 'relative',
+                  overflow: 'hidden'
                 }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', color: dashboardData.summary.isAuditMatched ? '#34d399' : '#fbbf24', fontWeight: 'bold' }}>
-                    <span>{dashboardData.summary.isAuditMatched ? '✅' : '🔍'}</span>
-                    <span>
-                      {dashboardData.summary.isAuditMatched
-                        ? 'فحص ودورة التدقيق: الرصيد الحسابي مطابق 100% للعد الفعلي بالخزنة'
-                        : `تدقيق ومطابقة الخزنة: صافي حركات الوارد والمنصرف (${(dashboardData.summary.netTransactionBalance || 0).toLocaleString('en-US', { minimumFractionDigits: 2 })} ج.م)`}
-                    </span>
-                  </div>
-                  {/* Manual balance edit button removed to prevent manual tampering */}
-                </div>
-              </div>
-            </div>
-
-            {/* BANKS TOTAL BALANCE */}
-            <div style={{
-              background: 'linear-gradient(135deg, rgba(14,165,233,0.15) 0%, rgba(3,105,161,0.08) 100%)',
-              border: '2px solid rgba(14,165,233,0.35)',
-              borderRadius: '20px', padding: '2rem',
-              position: 'relative', overflow: 'hidden'
-            }}>
-              <div style={{ position: 'absolute', top: '-20px', left: '-20px', width: '120px', height: '120px', background: 'rgba(14,165,233,0.08)', borderRadius: '50%' }} />
-              <div style={{ position: 'relative' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', marginBottom: '0.75rem' }}>
-                  <span style={{ fontSize: '1.8rem' }}>🏦</span>
-                  <span style={{ fontSize: '0.9rem', fontWeight: 700, color: '#38bdf8', textTransform: 'uppercase', letterSpacing: '0.08em' }}>إجمالي أرصدة البنوك الحالية</span>
-                </div>
-                <div style={{ fontSize: '2.8rem', fontWeight: 900, color: '#0ea5e9', letterSpacing: '-1px', lineHeight: 1, marginBottom: '0.5rem' }}>
-                  {banks.reduce((sum, b) => sum + (Number(b.balance) || 0), 0).toLocaleString('en-US', { minimumFractionDigits: 2 })}
-                  <span style={{ fontSize: '1rem', fontWeight: 400, color: '#7dd3fc', marginRight: '0.4rem' }}>ج.م</span>
-                </div>
-                {banks.length === 0 ? (
-                  <div style={{ fontSize: '0.82rem', color: '#7dd3fc', lineHeight: 1.5, marginTop: '1rem' }}>لا توجد حسابات بنكية مسجلة</div>
-                ) : (
-                  <div style={{ marginTop: '1rem', paddingTop: '1rem', borderTop: '1px dashed rgba(14,165,233,0.25)' }}>
-                    <div style={{ fontSize: '0.78rem', fontWeight: 700, color: '#7dd3fc', marginBottom: '0.6rem' }}>💳 تفصيل الأرصدة لكل حساب:</div>
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem', maxHeight: '140px', overflowY: 'auto' }}>
-                      {banks.map(b => (
-                        <div key={b.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', background: 'rgba(14,165,233,0.08)', borderRadius: '8px', padding: '0.35rem 0.7rem', border: '1px solid rgba(14,165,233,0.15)' }}>
-                          <span style={{ fontSize: '0.8rem', color: '#bae6fd', fontWeight: 600 }}>🏦 {b.name} <span style={{ color: '#7dd3fc', fontWeight: 400 }}>({b.code})</span></span>
-                          <span style={{ fontSize: '0.85rem', fontWeight: 800, color: Number(b.balance) >= 0 ? '#34d399' : '#f87171' }}>
-                            {Number(b.balance || 0).toLocaleString('en-US', { minimumFractionDigits: 2 })} ج.م
-                          </span>
-                        </div>
-                      ))}
+                  <div style={{ position: 'relative', zIndex: 1 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', marginBottom: '0.5rem' }}>
+                      <span style={{ fontSize: '1.8rem' }}>🔢</span>
+                      <h3 style={{ fontSize: '1.25rem', fontWeight: 800, color: '#f59e0b', margin: 0 }}>تهيئة الخزنة العامة تلقائياً من الحركات</h3>
                     </div>
-                  </div>
-                )}
-              </div>
-            </div>
-          </div>
+                    <p style={{ fontSize: '0.88rem', color: 'var(--text-secondary)', marginBottom: '1.5rem', lineHeight: '1.7' }}>
+                      النظام سيقوم بحساب <strong style={{ color: '#fbbf24' }}>رصيد الخزنة الحالي والفئات النقدية تلقائياً</strong> من خلال جمع وطرح جميع عمليات الإيداع والصرف المسجلة بالنظام مع فئاتها النقدية — بدون أي إدخال يدوي.
+                    </p>
 
-          {/* Secondary Stats Row */}
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '1rem', marginBottom: '1.5rem' }}>
-            <div style={{ background: 'rgba(255,255,255,0.03)', border: '1px solid var(--border-color)', borderRadius: '14px', padding: '1.1rem', display: 'flex', alignItems: 'center', gap: '0.8rem' }}>
-              <span style={{ fontSize: '1.5rem' }}>📥</span>
-              <div>
-                <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginBottom: '0.15rem' }}>إجمالي الوارد (نقدي + تحويل)</div>
-                <div style={{ fontSize: '1.2rem', fontWeight: 800, color: 'var(--success)' }}>{dashboardData.summary.totalDeposits.toLocaleString('en-US', { minimumFractionDigits: 2 })} ج.م</div>
-              </div>
-            </div>
-            <div style={{ background: 'rgba(255,255,255,0.03)', border: '1px solid var(--border-color)', borderRadius: '14px', padding: '1.1rem', display: 'flex', alignItems: 'center', gap: '0.8rem' }}>
-              <span style={{ fontSize: '1.5rem' }}>📤</span>
-              <div>
-                <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginBottom: '0.15rem' }}>إجمالي الصرف من الخزينة</div>
-                <div style={{ fontSize: '1.2rem', fontWeight: 800, color: 'var(--danger)' }}>{dashboardData.summary.totalWithdrawals.toLocaleString('en-US', { minimumFractionDigits: 2 })} ج.م</div>
-              </div>
-            </div>
-            <div style={{ background: 'rgba(255,255,255,0.03)', border: '1px solid var(--border-color)', borderRadius: '14px', padding: '1.1rem', display: 'flex', alignItems: 'center', gap: '0.8rem' }}>
-              <span style={{ fontSize: '1.5rem' }}>👥</span>
-              <div>
-                <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginBottom: '0.15rem' }}>عدد المناديب المسجلين</div>
-                <div style={{ fontSize: '1.2rem', fontWeight: 800, color: 'var(--primary)' }}>{dashboardData.summary.repsCount} مندوب</div>
-              </div>
-            </div>
-          </div>
-
-          {/* Recent Activity Table */}
-          <div className="panel">
-            <div className="panel-header">
-              <h2 className="panel-title">🕒 آخر 10 عمليات تسجيل بالخزينة</h2>
-            </div>
-            <div className="table-container">
-              {dashboardData.recentTransactions.length === 0 ? (
-                <div className="no-data-msg">لا توجد عمليات مسجلة بالخزينة حالياً.</div>
-              ) : (
-                <table>
-                  <thead>
-                    <tr>
-                      <th>التاريخ والوقت</th>
-                      <th>المندوب / الجهة</th>
-                      <th>نوع العملية</th>
-                      <th>طريقة الدفع</th>
-                      <th>بواسطة</th>
-                      <th>المبلغ</th>
-                      <th>ملاحظات</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {dashboardData.recentTransactions.map((tx) => (
-                      <tr key={tx.id}>
-                        <td>{new Date(tx.date).toLocaleString('en-US')}</td>
-                        <td>
-                          {tx.bank_name ? (
-                            <span>🏦 {tx.bank_name} <small style={{ color: 'var(--text-muted)' }}>({tx.bank_code})</small></span>
-                          ) : (
-                            tx.rep_name ? <span>👤 {tx.rep_name} <small style={{ color: 'var(--text-muted)' }}>({tx.rep_code})</small></span> : <span style={{ color: 'var(--text-muted)' }}>خزينة مباشرة</span>
-                          )}
-                        </td>
-                        <td>
-                          <span className={`badge badge-${tx.type}`}>
-                            {tx.type === 'deposit' ? '📥 توريد' : '📤 صرف'}
-                          </span>
-                        </td>
-                        <td>
-                          {tx.payment_method === 'bank_transfer' ? (
-                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem', padding: '0.2rem 0.6rem', borderRadius: '20px', fontSize: '0.78rem', fontWeight: 700, background: 'rgba(124,58,237,0.15)', color: '#a78bfa', border: '1px solid rgba(124,58,237,0.25)' }}>🏧 تحويل بنكي</span>
-                          ) : (
-                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem', padding: '0.2rem 0.6rem', borderRadius: '20px', fontSize: '0.78rem', fontWeight: 700, background: 'rgba(16,185,129,0.12)', color: '#10b981', border: '1px solid rgba(16,185,129,0.25)' }}>💵 نقدي</span>
-                          )}
-                        </td>
-                        <td>
-                          <div style={{ fontWeight: 600 }}>{tx.creator_name || '—'}</div>
-                          {tx.approver_name && (
-                            <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: '0.15rem' }}>
-                              🔑 اعتماد: {tx.approver_name}
-                            </div>
-                          )}
-                        </td>
-                        <td>
-                          <span className={`amount-${tx.type}`}>
-                            {tx.type === 'withdrawal' ? '-' : ''}
-                            {Number(tx.amount).toLocaleString('en-US', { minimumFractionDigits: 2 })} ج.م
-                          </span>
-                        </td>
-                        <td style={{ maxWidth: '200px', fontSize: '0.82rem' }}>
-                          <div>{tx.notes || 'لا يوجد'}</div>
-                          {tx.receipt_image && (
-                            <div style={{ marginTop: '0.3rem' }}>
-                              <a
-                                href="#"
-                                onClick={(e) => { e.preventDefault(); setActiveImageModal(tx.receipt_image); }}
-                                style={{ display: 'inline-flex', alignItems: 'center', gap: '0.2rem', fontSize: '0.78rem', color: '#a78bfa', textDecoration: 'underline', fontWeight: 600 }}
-                              >
-                                📎 عرض الإيصال
-                              </a>
-                            </div>
-                          )}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              )}
-            </div>
-          </div>
-        </>
-      )}
-
-      {/* PENDING APPROVALS & REJECTED REQUESTS TAB */}
-      {activeTab === 'pending-approvals' && (
-        <div className="panel">
-          <div className="panel-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '1rem', borderBottom: '1px solid var(--border-color)', paddingBottom: '1rem', marginBottom: '1.5rem' }}>
-            <div>
-              <h2 className="panel-title" style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', margin: 0 }}>
-                {approvalSubTab === 'pending' ? '📥 طلبات الصرف المعلقة (بانتظار الموافقة)' : '🚫 سجل الطلبات المرفوضة'}
-              </h2>
-              <p style={{ color: 'var(--text-secondary)', fontSize: '0.85rem', margin: '0.25rem 0 0 0' }}>
-                {approvalSubTab === 'pending'
-                  ? 'مراجعة كافة طلبات وإذونات الصرف الواردة والبت فيها بالقبول أو الرفض أو التعديل'
-                  : 'أرشيف طلبات الصرف المرفوضة مع إمكانية تعديل بياناتها أو إعادة اعتمادها وتعديلها'}
-              </p>
-            </div>
-
-            {/* Sub-tab pills */}
-            <div style={{ display: 'flex', gap: '0.5rem', background: 'var(--bg-secondary)', padding: '0.3rem', borderRadius: '12px', border: '1px solid var(--border-color)' }}>
-              <button
-                className="btn"
-                style={{
-                  padding: '0.4rem 1rem', fontSize: '0.85rem', fontWeight: 'bold', borderRadius: '8px', border: 'none',
-                  background: approvalSubTab === 'pending' ? 'var(--primary)' : 'transparent',
-                  color: approvalSubTab === 'pending' ? '#fff' : 'var(--text-secondary)',
-                  display: 'flex', alignItems: 'center', gap: '0.4rem', cursor: 'pointer'
-                }}
-                onClick={() => { setApprovalSubTab('pending'); loadPendingTx(); }}
-              >
-                📥 المعلقة ({pendingTx.length})
-              </button>
-              <button
-                className="btn"
-                style={{
-                  padding: '0.4rem 1rem', fontSize: '0.85rem', fontWeight: 'bold', borderRadius: '8px', border: 'none',
-                  background: approvalSubTab === 'rejected' ? 'var(--danger)' : 'transparent',
-                  color: approvalSubTab === 'rejected' ? '#fff' : 'var(--text-secondary)',
-                  display: 'flex', alignItems: 'center', gap: '0.4rem', cursor: 'pointer'
-                }}
-                onClick={() => { setApprovalSubTab('rejected'); loadRejectedTx(); }}
-              >
-                🚫 المرفوضة ({rejectedTx.length})
-              </button>
-            </div>
-          </div>
-
-          {/* SUB-VIEW 1: PENDING REQUESTS */}
-          {approvalSubTab === 'pending' && (
-            <div className="table-container">
-              {pendingTx.length === 0 ? (
-                <div className="no-data-msg" style={{ padding: '3rem 1rem' }}>
-                  <div style={{ fontSize: '2.5rem', marginBottom: '0.5rem' }}>✨</div>
-                  <div style={{ fontSize: '1.1rem', fontWeight: 'bold', color: 'var(--success)' }}>لا توجد طلبات صرف معلقة حالياً!</div>
-                  <div style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', marginTop: '0.25rem' }}>جميع طلبات الصرف المقترحة تم البت فيها بنجاح.</div>
-                </div>
-              ) : (
-                <>
-                  {/* Bulk Actions Bar */}
-                  <div style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    flexWrap: 'wrap',
-                    gap: '1rem',
-                    background: selectedPendingTxIds.length > 0 ? 'rgba(14, 165, 233, 0.12)' : 'var(--bg-secondary)',
-                    border: selectedPendingTxIds.length > 0 ? '1px solid #0284c7' : '1px solid var(--border-color)',
-                    padding: '0.85rem 1.25rem',
-                    borderRadius: '12px',
-                    marginBottom: '1rem',
-                    transition: 'all 0.2s ease'
-                  }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.85rem' }}>
-                      <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', cursor: 'pointer', fontWeight: 'bold', fontSize: '0.9rem', userSelect: 'none' }}>
-                        <input
-                          type="checkbox"
-                          checked={pendingTx.length > 0 && selectedPendingTxIds.length === pendingTx.length}
-                          onChange={handleToggleSelectAllPending}
-                          style={{ width: '18px', height: '18px', cursor: 'pointer', accentColor: '#0284c7' }}
-                        />
-                        <span>تحديد جميع الطلبات المعلقة ({pendingTx.length})</span>
-                      </label>
-
-                      {selectedPendingTxIds.length > 0 && (
-                        <span style={{ fontSize: '0.85rem', color: '#38bdf8', fontWeight: 'bold', background: 'rgba(2, 132, 199, 0.2)', padding: '0.25rem 0.75rem', borderRadius: '8px' }}>
-                          ☑️ تم تحديد {selectedPendingTxIds.length} طلب (بإجمالي {pendingTx.filter(t => selectedPendingTxIds.includes(t.id)).reduce((sum, t) => sum + Number(t.amount || 0), 0).toLocaleString('ar-EG')} ج.م)
-                        </span>
-                      )}
-                    </div>
-
-                    {selectedPendingTxIds.length > 0 && (
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+                    {/* زر الحساب التلقائي */}
+                    {!autoInitResult && (
+                      <div style={{ textAlign: 'center', padding: '1rem 0' }}>
                         <button
-                          className="btn"
-                          onClick={handleBulkApprovePending}
+                          onClick={handleAutoInitializeSafe}
+                          disabled={initialBalanceLoading}
                           style={{
-                            padding: '0.45rem 1.1rem',
-                            fontSize: '0.85rem',
-                            background: 'linear-gradient(135deg, #10b981, #059669)',
-                            color: '#fff',
+                            background: initialBalanceLoading ? 'rgba(245,158,11,0.4)' : 'linear-gradient(135deg, #f59e0b 0%, #d97706 100%)',
                             border: 'none',
-                            fontWeight: 'bold',
-                            borderRadius: '8px',
-                            display: 'flex',
+                            borderRadius: '14px',
+                            padding: '1rem 2.5rem',
+                            color: '#fff',
+                            fontWeight: 800,
+                            cursor: initialBalanceLoading ? 'not-allowed' : 'pointer',
+                            fontSize: '1.05rem',
+                            letterSpacing: '0.03em',
+                            boxShadow: '0 4px 20px rgba(245,158,11,0.35)',
+                            transition: 'all 0.2s ease',
+                            display: 'inline-flex',
                             alignItems: 'center',
-                            gap: '0.35rem',
-                            cursor: 'pointer',
-                            boxShadow: '0 2px 8px rgba(16,185,129,0.3)'
+                            gap: '0.6rem'
                           }}
                         >
-                          ✅ موافقة واعتماد المحدد ({selectedPendingTxIds.length})
+                          {initialBalanceLoading ? (
+                            <><span style={{ fontSize: '1.3rem', animation: 'spin 1s linear infinite' }}>⚙️</span> جاري الحساب التلقائي...</>
+                          ) : (
+                            <><span style={{ fontSize: '1.3rem' }}>🔄</span> احسب وهيئ الخزنة تلقائياً من الحركات</>
+                          )}
                         </button>
-                        <button
-                          className="btn"
-                          onClick={handleBulkRejectPending}
-                          style={{
-                            padding: '0.45rem 1.1rem',
-                            fontSize: '0.85rem',
-                            background: 'rgba(239, 68, 68, 0.15)',
-                            color: '#ef4444',
-                            border: '1px solid rgba(239, 68, 68, 0.4)',
-                            fontWeight: 'bold',
-                            borderRadius: '8px',
-                            display: 'flex',
-                            alignItems: 'center',
-                            gap: '0.35rem',
-                            cursor: 'pointer'
-                          }}
-                        >
-                          ❌ رفض الطلبات المحددة ({selectedPendingTxIds.length})
-                        </button>
-                        <button
-                          className="btn btn-secondary"
-                          onClick={() => setSelectedPendingTxIds([])}
-                          style={{ padding: '0.45rem 0.75rem', fontSize: '0.8rem' }}
-                        >
-                          إلغاء التحديد
-                        </button>
+                        <div style={{ marginTop: '0.75rem', fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
+                          ⚡ سيتم حساب كل فئة نقدية (200، 100، 50...) من مجموع جميع الحركات المسجلة
+                        </div>
+                      </div>
+                    )}
+
+                    {/* نتيجة الحساب التلقائي */}
+                    {autoInitResult && (
+                      <div style={{
+                        background: 'rgba(16,185,129,0.1)',
+                        border: '1px solid rgba(16,185,129,0.35)',
+                        borderRadius: '12px',
+                        padding: '1.25rem'
+                      }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '1rem', color: '#34d399', fontWeight: 800, fontSize: '1rem' }}>
+                          <span>✅</span>
+                          <span>تم تهيئة الخزنة بنجاح — الفئات النقدية الحالية محتسبة من الحركات:</span>
+                        </div>
+                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.6rem', marginBottom: '1rem' }}>
+                          {[200, 100, 50, 20, 10, 5, 1].map(d => {
+                            const count = autoInitResult.currentDenoms[`denom_${d}`] || 0;
+                            return (
+                              <div key={d} style={{
+                                background: count > 0 ? 'rgba(16,185,129,0.15)' : 'rgba(255,255,255,0.04)',
+                                border: count > 0 ? '1px solid rgba(16,185,129,0.4)' : '1px solid rgba(255,255,255,0.08)',
+                                borderRadius: '10px',
+                                padding: '0.5rem 0.9rem',
+                                textAlign: 'center',
+                                opacity: count > 0 ? 1 : 0.5
+                              }}>
+                                <div style={{ fontSize: '0.75rem', color: '#6ee7b7', marginBottom: '0.2rem' }}>{d} ج.م</div>
+                                <div style={{ fontSize: '1.1rem', fontWeight: 700, color: '#fff' }}>{count.toLocaleString()}</div>
+                                <div style={{ fontSize: '0.7rem', color: '#a7f3d0' }}>{(count * d).toLocaleString()} ج.م</div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                        <div style={{ fontSize: '1rem', fontWeight: 800, color: '#f59e0b' }}>
+                          💰 إجمالي الرصيد النقدي الحالي: <span style={{ color: '#fff', fontSize: '1.3rem' }}>{(autoInitResult.netBalanceFromTransactions || 0).toLocaleString('en-US', { minimumFractionDigits: 2 })}</span> ج.م
+                        </div>
+                      </div>
+                    )}
+
+                    {initialBalanceError && (
+                      <div style={{ marginTop: '0.75rem', color: '#ef4444', fontSize: '0.85rem', fontWeight: 600 }}>
+                        ⚠️ {initialBalanceError}
                       </div>
                     )}
                   </div>
+                </div>
+              )}
+              {/* ===== TWO MAIN BALANCE HEROES ===== */}
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1.5rem', marginBottom: '1.5rem' }}>
+                {/* CASH SAFE BALANCE */}
+                <div style={{
+                  background: 'linear-gradient(135deg, rgba(16,185,129,0.15) 0%, rgba(5,150,105,0.08) 100%)',
+                  border: '2px solid rgba(16,185,129,0.35)',
+                  borderRadius: '20px', padding: '2rem',
+                  position: 'relative', overflow: 'hidden'
+                }}>
+                  <div style={{ position: 'absolute', top: '-20px', left: '-20px', width: '120px', height: '120px', background: 'rgba(16,185,129,0.08)', borderRadius: '50%' }} />
+                  <div style={{ position: 'relative' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', marginBottom: '0.75rem' }}>
+                      <span style={{ fontSize: '1.8rem' }}>🏦</span>
+                      <span style={{ fontSize: '0.9rem', fontWeight: 700, color: '#34d399', textTransform: 'uppercase', letterSpacing: '0.08em' }}>الخزنة العامة (رصيد الخزينة النقدي الحالي)</span>
+                    </div>
+                    <div style={{ fontSize: '2.8rem', fontWeight: 900, color: '#10b981', letterSpacing: '-1px', lineHeight: 1, marginBottom: '0.5rem' }}>
+                      {(dashboardData.summary.cashSafeBalance ?? dashboardData.summary.safeBalance).toLocaleString('en-US', { minimumFractionDigits: 2 })}
+                      <span style={{ fontSize: '1rem', fontWeight: 400, color: '#6ee7b7', marginRight: '0.4rem' }}>ج.م</span>
+                    </div>
+                    <div style={{ display: 'flex', gap: '1.5rem', marginTop: '1rem' }}>
+                      <div style={{ textAlign: 'center' }}>
+                        <div style={{ fontSize: '0.72rem', color: '#6ee7b7', marginBottom: '0.2rem' }}>إجمالي الوارد نقدي</div>
+                        <div style={{ fontSize: '1.1rem', fontWeight: 700, color: '#10b981' }}>{(dashboardData.summary.cashDeposits ?? dashboardData.summary.totalDeposits).toLocaleString('en-US', { minimumFractionDigits: 2 })} ج.م</div>
+                      </div>
+                      <div style={{ width: '1px', background: 'rgba(16,185,129,0.25)' }} />
+                      <div style={{ textAlign: 'center' }}>
+                        <div style={{ fontSize: '0.72rem', color: '#fca5a5', marginBottom: '0.2rem' }}>إجمالي المصروف</div>
+                        <div style={{ fontSize: '1.1rem', fontWeight: 700, color: '#f43f5e' }}>{dashboardData.summary.totalWithdrawals.toLocaleString('en-US', { minimumFractionDigits: 2 })} ج.م</div>
+                      </div>
+                    </div>
+                    {dashboardData.summary.safeDenominations && (
+                      <div style={{ marginTop: '1.25rem', paddingTop: '1rem', borderTop: '1px dashed rgba(16,185,129,0.25)' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.6rem' }}>
+                          <div style={{ fontSize: '0.8rem', fontWeight: 700, color: '#6ee7b7' }}>💵 تفاصيل الفئات النقدية بالخزينة:</div>
+                          {!dashboardData.summary.denomsMatchBalance && (
+                            <div style={{ fontSize: '0.7rem', color: '#fbbf24', background: 'rgba(245,158,11,0.1)', border: '1px solid rgba(245,158,11,0.25)', borderRadius: '6px', padding: '0.2rem 0.5rem' }}>
+                              ⚠️ جزء من الحركات بدون فئات
+                            </div>
+                          )}
+                        </div>
+                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem' }}>
+                          {[200, 100, 50, 20, 10, 5, 1].map(denom => {
+                            const count = dashboardData.summary.safeDenominations[`denom_${denom}`] || 0;
+                            return (
+                              <div key={denom} style={{
+                                background: 'rgba(16,185,129,0.12)',
+                                border: count > 0 ? '1px solid rgba(16,185,129,0.4)' : '1px solid rgba(255,255,255,0.06)',
+                                borderRadius: '8px',
+                                padding: '0.4rem 0.6rem',
+                                fontSize: '0.78rem',
+                                display: 'flex',
+                                alignItems: 'center',
+                                gap: '0.4rem',
+                                opacity: count > 0 ? 1 : 0.45
+                              }}>
+                                <span style={{ fontWeight: 600, color: '#34d399' }}>{denom} ج.م</span>
+                                <span style={{ color: 'var(--text-secondary)' }}>×</span>
+                                <strong style={{ color: '#fff', fontSize: '0.85rem' }}>{count.toLocaleString()}</strong>
+                              </div>
+                            );
+                          })}
+                        </div>
+                        {!dashboardData.summary.denomsMatchBalance && (
+                          <div style={{ marginTop: '0.5rem', fontSize: '0.72rem', color: '#9ca3af', fontStyle: 'italic' }}>
+                            * الأعداد أعلاه من الحركات المسجلة بفئات فقط — الرصيد الصحيح هو {(dashboardData.summary.cashSafeBalance || 0).toLocaleString('en-US', { minimumFractionDigits: 2 })} ج.م
+                          </div>
+                        )}
+                      </div>
+                    )}
 
-                  <table>
-                    <thead>
-                      <tr>
-                        <th style={{ width: '40px', textAlign: 'center' }}>
-                          <input
-                            type="checkbox"
-                            checked={pendingTx.length > 0 && selectedPendingTxIds.length === pendingTx.length}
-                            onChange={handleToggleSelectAllPending}
-                            style={{ width: '16px', height: '16px', cursor: 'pointer', accentColor: '#0284c7' }}
-                            title="تحديد / إلغاء تحديد الكل"
-                          />
-                        </th>
-                        <th>رقم الطلب والمحاسب المنشئ</th>
-                        <th>الجهة المستفيدة والسيارة</th>
-                        <th>طريقة الصرف ومصدر الخصم</th>
-                        <th>بند الصرف</th>
-                        <th>المبلغ المطلوب</th>
-                        <th>الملاحظات والإيصال</th>
-                        <th>الإجراءات والقرار</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {pendingTx.map((tx) => {
-                        const isSelected = selectedPendingTxIds.includes(tx.id);
-                        const subTypeLabel = tx.withdrawal_sub_type === 'car' ? '🚗 مصاريف سيارات'
-                          : tx.withdrawal_sub_type === 'car_gas' ? '⛽ سيارة (جاز)'
-                            : tx.withdrawal_sub_type === 'car_oil' ? '🛢️ سيارة (زيت)'
-                              : tx.withdrawal_sub_type === 'car_other' ? '🔧 سيارة (مصاريف أخرى)'
-                                : tx.withdrawal_sub_type === 'salary' ? '💼 راتب'
-                                  : tx.withdrawal_sub_type === 'commission' ? '💰 عمولة'
-                                    : tx.withdrawal_sub_type === 'loan' ? '💸 سلفة'
-                                      : tx.withdrawal_sub_type === 'direct_rent' ? '🏢 إيجار'
-                                        : tx.withdrawal_sub_type === 'direct_operational' ? '🔧 تشغيل'
-                                          : tx.withdrawal_sub_type === 'direct_other' ? '📝 عامة أخرى'
-                                            : tx.withdrawal_sub_type === 'other' ? '📤 صرف عام' : '📤 صرف';
+                    {/* PERMANENT REAL-TIME AUDIT CHECK BADGE */}
+                    <div style={{
+                      marginTop: '1rem',
+                      padding: '0.6rem 0.8rem',
+                      borderRadius: '10px',
+                      background: dashboardData.summary.isAuditMatched ? 'rgba(16,185,129,0.12)' : 'rgba(245,158,11,0.12)',
+                      border: dashboardData.summary.isAuditMatched ? '1px solid rgba(16,185,129,0.35)' : '1px solid rgba(245,158,11,0.35)',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      fontSize: '0.8rem'
+                    }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', color: dashboardData.summary.isAuditMatched ? '#34d399' : '#fbbf24', fontWeight: 'bold' }}>
+                        <span>{dashboardData.summary.isAuditMatched ? '✅' : '🔍'}</span>
+                        <span>
+                          {dashboardData.summary.isAuditMatched
+                            ? 'فحص ودورة التدقيق: الرصيد الحسابي مطابق 100% للعد الفعلي بالخزنة'
+                            : `تدقيق ومطابقة الخزنة: صافي حركات الوارد والمنصرف (${(dashboardData.summary.netTransactionBalance || 0).toLocaleString('en-US', { minimumFractionDigits: 2 })} ج.م)`}
+                        </span>
+                      </div>
+                      {/* Manual balance edit button removed to prevent manual tampering */}
+                    </div>
+                  </div>
+                </div>
 
-                        return (
-                          <tr key={tx.id} style={{ background: isSelected ? 'rgba(14, 165, 233, 0.08)' : 'rgba(245, 158, 11, 0.02)', transition: 'background 0.2s ease' }}>
-                            <td style={{ textAlign: 'center' }}>
-                              <input
-                                type="checkbox"
-                                checked={isSelected}
-                                onChange={() => handleTogglePendingSelect(tx.id)}
-                                style={{ width: '16px', height: '16px', cursor: 'pointer', accentColor: '#0284c7' }}
-                              />
+                {/* BANKS TOTAL BALANCE */}
+                <div style={{
+                  background: 'linear-gradient(135deg, rgba(14,165,233,0.15) 0%, rgba(3,105,161,0.08) 100%)',
+                  border: '2px solid rgba(14,165,233,0.35)',
+                  borderRadius: '20px', padding: '2rem',
+                  position: 'relative', overflow: 'hidden'
+                }}>
+                  <div style={{ position: 'absolute', top: '-20px', left: '-20px', width: '120px', height: '120px', background: 'rgba(14,165,233,0.08)', borderRadius: '50%' }} />
+                  <div style={{ position: 'relative' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', marginBottom: '0.75rem' }}>
+                      <span style={{ fontSize: '1.8rem' }}>🏦</span>
+                      <span style={{ fontSize: '0.9rem', fontWeight: 700, color: '#38bdf8', textTransform: 'uppercase', letterSpacing: '0.08em' }}>إجمالي أرصدة البنوك الحالية</span>
+                    </div>
+                    <div style={{ fontSize: '2.8rem', fontWeight: 900, color: '#0ea5e9', letterSpacing: '-1px', lineHeight: 1, marginBottom: '0.5rem' }}>
+                      {banks.reduce((sum, b) => sum + (Number(b.balance) || 0), 0).toLocaleString('en-US', { minimumFractionDigits: 2 })}
+                      <span style={{ fontSize: '1rem', fontWeight: 400, color: '#7dd3fc', marginRight: '0.4rem' }}>ج.م</span>
+                    </div>
+                    {banks.length === 0 ? (
+                      <div style={{ fontSize: '0.82rem', color: '#7dd3fc', lineHeight: 1.5, marginTop: '1rem' }}>لا توجد حسابات بنكية مسجلة</div>
+                    ) : (
+                      <div style={{ marginTop: '1rem', paddingTop: '1rem', borderTop: '1px dashed rgba(14,165,233,0.25)' }}>
+                        <div style={{ fontSize: '0.78rem', fontWeight: 700, color: '#7dd3fc', marginBottom: '0.6rem' }}>💳 تفصيل الأرصدة لكل حساب:</div>
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem', maxHeight: '140px', overflowY: 'auto' }}>
+                          {banks.map(b => (
+                            <div key={b.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', background: 'rgba(14,165,233,0.08)', borderRadius: '8px', padding: '0.35rem 0.7rem', border: '1px solid rgba(14,165,233,0.15)' }}>
+                              <span style={{ fontSize: '0.8rem', color: '#bae6fd', fontWeight: 600 }}>🏦 {b.name} <span style={{ color: '#7dd3fc', fontWeight: 400 }}>({b.code})</span></span>
+                              <span style={{ fontSize: '0.85rem', fontWeight: 800, color: Number(b.balance) >= 0 ? '#34d399' : '#f87171' }}>
+                                {Number(b.balance || 0).toLocaleString('en-US', { minimumFractionDigits: 2 })} ج.م
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              {/* Secondary Stats Row */}
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '1rem', marginBottom: '1.5rem' }}>
+                <div style={{ background: 'rgba(255,255,255,0.03)', border: '1px solid var(--border-color)', borderRadius: '14px', padding: '1.1rem', display: 'flex', alignItems: 'center', gap: '0.8rem' }}>
+                  <span style={{ fontSize: '1.5rem' }}>📥</span>
+                  <div>
+                    <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginBottom: '0.15rem' }}>إجمالي الوارد (نقدي + تحويل)</div>
+                    <div style={{ fontSize: '1.2rem', fontWeight: 800, color: 'var(--success)' }}>{dashboardData.summary.totalDeposits.toLocaleString('en-US', { minimumFractionDigits: 2 })} ج.م</div>
+                  </div>
+                </div>
+                <div style={{ background: 'rgba(255,255,255,0.03)', border: '1px solid var(--border-color)', borderRadius: '14px', padding: '1.1rem', display: 'flex', alignItems: 'center', gap: '0.8rem' }}>
+                  <span style={{ fontSize: '1.5rem' }}>📤</span>
+                  <div>
+                    <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginBottom: '0.15rem' }}>إجمالي الصرف من الخزينة</div>
+                    <div style={{ fontSize: '1.2rem', fontWeight: 800, color: 'var(--danger)' }}>{dashboardData.summary.totalWithdrawals.toLocaleString('en-US', { minimumFractionDigits: 2 })} ج.م</div>
+                  </div>
+                </div>
+                <div style={{ background: 'rgba(255,255,255,0.03)', border: '1px solid var(--border-color)', borderRadius: '14px', padding: '1.1rem', display: 'flex', alignItems: 'center', gap: '0.8rem' }}>
+                  <span style={{ fontSize: '1.5rem' }}>👥</span>
+                  <div>
+                    <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginBottom: '0.15rem' }}>عدد المناديب المسجلين</div>
+                    <div style={{ fontSize: '1.2rem', fontWeight: 800, color: 'var(--primary)' }}>{dashboardData.summary.repsCount} مندوب</div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Recent Activity Table */}
+              <div className="panel">
+                <div className="panel-header">
+                  <h2 className="panel-title">🕒 آخر 10 عمليات تسجيل بالخزينة</h2>
+                </div>
+                <div className="table-container">
+                  {dashboardData.recentTransactions.length === 0 ? (
+                    <div className="no-data-msg">لا توجد عمليات مسجلة بالخزينة حالياً.</div>
+                  ) : (
+                    <table>
+                      <thead>
+                        <tr>
+                          <th>التاريخ والوقت</th>
+                          <th>المندوب / الجهة</th>
+                          <th>نوع العملية</th>
+                          <th>طريقة الدفع</th>
+                          <th>بواسطة</th>
+                          <th>المبلغ</th>
+                          <th>ملاحظات</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {dashboardData.recentTransactions.map((tx) => (
+                          <tr key={tx.id}>
+                            <td>{new Date(tx.date).toLocaleString('en-US')}</td>
+                            <td>
+                              {tx.bank_name ? (
+                                <span>🏦 {tx.bank_name} <small style={{ color: 'var(--text-muted)' }}>({tx.bank_code})</small></span>
+                              ) : (
+                                tx.rep_name ? <span>👤 {tx.rep_name} <small style={{ color: 'var(--text-muted)' }}>({tx.rep_code})</small></span> : <span style={{ color: 'var(--text-muted)' }}>خزينة مباشرة</span>
+                              )}
                             </td>
                             <td>
-                              <div style={{ fontWeight: 'bold', color: 'var(--warning)', fontSize: '0.95rem' }}>TX-{String(tx.id).padStart(6, '0')}</div>
-                              <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)', marginTop: '0.15rem' }}>
-                                {new Date(tx.date).toLocaleString('ar-EG')}
-                              </div>
-                              <div style={{ fontSize: '0.78rem', color: 'var(--primary)', marginTop: '0.2rem', fontWeight: 600 }}>
-                                👤 طالب الصرف: {tx.creator_name || 'المحاسب'}
-                              </div>
-                            </td>
-                            <td>
-                              <div>
-                                <strong style={{ color: 'var(--text-primary)' }}>{tx.rep_name || tx.company_name || 'خزينة مباشرة'}</strong>
-                                {tx.rep_code && <span style={{ fontSize: '0.78rem', color: 'var(--text-muted)', marginRight: '0.3rem' }}>({tx.rep_code})</span>}
-                              </div>
-                              {tx.agency_name && (
-                                <div style={{ fontSize: '0.75rem', color: 'var(--primary)', marginTop: '0.15rem' }}>
-                                  🏢 توكيل: {tx.agency_name}
-                                </div>
-                              )}
-                              {tx.car_plate_number && (
-                                <div style={{ fontSize: '0.78rem', color: '#fb923c', marginTop: '0.25rem', background: 'rgba(245,158,11,0.1)', padding: '0.2rem 0.5rem', borderRadius: '6px', display: 'inline-block' }}>
-                                  🚗 سيارة: {tx.car_plate_number} {tx.car_driver_name ? `(${tx.car_driver_name})` : ''} {tx.car_odometer_km ? `— ${tx.car_odometer_km} كم` : ''}
-                                </div>
-                              )}
+                              <span className={`badge badge-${tx.type}`}>
+                                {tx.type === 'deposit' ? '📥 توريد' : '📤 صرف'}
+                              </span>
                             </td>
                             <td>
                               {tx.payment_method === 'bank_transfer' ? (
-                                <div>
-                                  <span className="badge badge-company-transfer" style={{ fontSize: '0.8rem' }}>🏦 تحويل بنكي</span>
-                                  <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', marginTop: '0.2rem' }}>
-                                    {tx.bank_name || 'حساب بنكي'} {tx.bank_account_number ? `(${tx.bank_account_number})` : ''}
-                                  </div>
-                                </div>
+                                <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem', padding: '0.2rem 0.6rem', borderRadius: '20px', fontSize: '0.78rem', fontWeight: 700, background: 'rgba(124,58,237,0.15)', color: '#a78bfa', border: '1px solid rgba(124,58,237,0.25)' }}>🏧 تحويل بنكي</span>
                               ) : (
-                                <div>
-                                  <span className="badge badge-deposit" style={{ fontSize: '0.8rem', background: 'rgba(16,185,129,0.1)', color: 'var(--success)' }}>💵 نقداً بالخزينة</span>
+                                <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem', padding: '0.2rem 0.6rem', borderRadius: '20px', fontSize: '0.78rem', fontWeight: 700, background: 'rgba(16,185,129,0.12)', color: '#10b981', border: '1px solid rgba(16,185,129,0.25)' }}>💵 نقدي</span>
+                              )}
+                            </td>
+                            <td>
+                              <div style={{ fontWeight: 600 }}>{tx.creator_name || '—'}</div>
+                              {tx.approver_name && (
+                                <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: '0.15rem' }}>
+                                  🔑 اعتماد: {tx.approver_name}
                                 </div>
                               )}
                             </td>
                             <td>
-                              <span className="badge badge-withdrawal" style={{ background: 'rgba(245, 158, 11, 0.12)', color: 'var(--warning)', border: '1px solid rgba(245, 158, 11, 0.25)', fontSize: '0.85rem' }}>
-                                {subTypeLabel}
+                              <span className={`amount-${tx.type}`}>
+                                {tx.type === 'withdrawal' ? '-' : ''}
+                                {Number(tx.amount).toLocaleString('en-US', { minimumFractionDigits: 2 })} ج.م
                               </span>
                             </td>
-                            <td>
-                              <strong style={{ color: 'var(--danger)', fontSize: '1.1rem', fontWeight: 900 }}>
-                                {Number(tx.amount).toLocaleString('ar-EG', { minimumFractionDigits: 2 })} ج.م
-                              </strong>
-                            </td>
-                            <td style={{ maxWidth: '200px', fontSize: '0.85rem' }}>
-                              <div>{tx.notes || '—'}</div>
+                            <td style={{ maxWidth: '200px', fontSize: '0.82rem' }}>
+                              <div>{tx.notes || 'لا يوجد'}</div>
                               {tx.receipt_image && (
                                 <div style={{ marginTop: '0.3rem' }}>
                                   <a
@@ -3670,184 +3444,288 @@ ${tx.notes ? `<div class="notes-box"><strong>ملاحظات:</strong>${tx.notes}
                                     onClick={(e) => { e.preventDefault(); setActiveImageModal(tx.receipt_image); }}
                                     style={{ display: 'inline-flex', alignItems: 'center', gap: '0.2rem', fontSize: '0.78rem', color: '#a78bfa', textDecoration: 'underline', fontWeight: 600 }}
                                   >
-                                    📎 عرض الإيصال المرفق
+                                    📎 عرض الإيصال
                                   </a>
                                 </div>
                               )}
                             </td>
-                            <td>
-                              <div style={{ display: 'flex', gap: '0.35rem', flexWrap: 'wrap' }}>
-                                <button
-                                  className="btn"
-                                  style={{ padding: '0.4rem 0.75rem', fontSize: '0.8rem', background: '#0284c7', color: '#fff', border: 'none', fontWeight: 'bold', display: 'flex', alignItems: 'center', gap: '0.2rem' }}
-                                  onClick={() => setPreviewingTx(tx)}
-                                >
-                                  🔍 معاينة التفاصيل
-                                </button>
-                                <button
-                                  className="btn btn-primary"
-                                  style={{ padding: '0.4rem 0.75rem', fontSize: '0.8rem', background: 'linear-gradient(135deg, var(--success), #059669)', border: 'none', fontWeight: 'bold' }}
-                                  onClick={() => handleApproveTx(tx.id)}
-                                >
-                                  ✔️ موافقة
-                                </button>
-                                <button
-                                  className="btn btn-secondary"
-                                  style={{ padding: '0.4rem 0.65rem', fontSize: '0.8rem' }}
-                                  onClick={() => {
-                                    setEditingTx({
-                                      ...tx,
-                                      denominations: {
-                                        denom_200: tx.denom_200 || 0,
-                                        denom_100: tx.denom_100 || 0,
-                                        denom_50: tx.denom_50 || 0,
-                                        denom_20: tx.denom_20 || 0,
-                                        denom_10: tx.denom_10 || 0,
-                                        denom_5: tx.denom_5 || 0,
-                                        denom_1: tx.denom_1 || 0
-                                      }
-                                    });
-                                    setEditError('');
-                                    setEditSuccess('');
-                                  }}
-                                >
-                                  ✏️ تعديل
-                                </button>
-                                <button
-                                  className="btn btn-secondary"
-                                  style={{ padding: '0.4rem 0.65rem', fontSize: '0.8rem', backgroundColor: 'var(--danger-bg)', color: 'var(--danger)', borderColor: 'rgba(244, 63, 94, 0.2)' }}
-                                  onClick={() => handleRejectTx(tx.id)}
-                                >
-                                  ❌ رفض
-                                </button>
-                              </div>
-                            </td>
                           </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </>
-              )}
-            </div>
+                        ))}
+                      </tbody>
+                    </table>
+                  )}
+                </div>
+              </div>
+            </>
           )}
 
-          {/* SUB-VIEW 2: REJECTED REQUESTS */}
-          {approvalSubTab === 'rejected' && (
-            <div>
-              {/* KPI Banner for Rejected Requests */}
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '1rem', margin: '0 0 1.5rem 0' }}>
-                <div style={{ background: 'rgba(244, 63, 94, 0.08)', border: '1px solid rgba(244, 63, 94, 0.25)', borderRadius: '16px', padding: '1.1rem' }}>
-                  <div style={{ fontSize: '0.8rem', color: '#f87171', fontWeight: 'bold', marginBottom: '0.3rem' }}>🔢 إجمالي الطلبات المرفوضة</div>
-                  <div style={{ fontSize: '1.6rem', fontWeight: 900, color: 'var(--danger)' }}>
-                    {rejectedTx.length.toLocaleString('en-US')} <small style={{ fontSize: '0.8rem' }}>طلب</small>
-                  </div>
+          {/* PENDING APPROVALS & REJECTED REQUESTS TAB */}
+          {activeTab === 'pending-approvals' && (
+            <div className="panel">
+              <div className="panel-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '1rem', borderBottom: '1px solid var(--border-color)', paddingBottom: '1rem', marginBottom: '1.5rem' }}>
+                <div>
+                  <h2 className="panel-title" style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', margin: 0 }}>
+                    {approvalSubTab === 'pending' ? '📥 طلبات الصرف المعلقة (بانتظار الموافقة)' : '🚫 سجل الطلبات المرفوضة'}
+                  </h2>
+                  <p style={{ color: 'var(--text-secondary)', fontSize: '0.85rem', margin: '0.25rem 0 0 0' }}>
+                    {approvalSubTab === 'pending'
+                      ? 'مراجعة كافة طلبات وإذونات الصرف الواردة والبت فيها بالقبول أو الرفض أو التعديل'
+                      : 'أرشيف طلبات الصرف المرفوضة مع إمكانية تعديل بياناتها أو إعادة اعتمادها وتعديلها'}
+                  </p>
                 </div>
 
-                <div style={{ background: 'rgba(245, 158, 11, 0.08)', border: '1px solid rgba(245, 158, 11, 0.25)', borderRadius: '16px', padding: '1.1rem' }}>
-                  <div style={{ fontSize: '0.8rem', color: '#fbbf24', fontWeight: 'bold', marginBottom: '0.3rem' }}>💰 مجموع المبالغ المرفوضة</div>
-                  <div style={{ fontSize: '1.6rem', fontWeight: 900, color: '#f59e0b' }}>
-                    {rejectedTx.reduce((sum, tx) => sum + Number(tx.amount || 0), 0).toLocaleString('en-US', { minimumFractionDigits: 2 })} <small style={{ fontSize: '0.8rem' }}>ج.م</small>
-                  </div>
-                </div>
-
-                <div style={{ background: 'rgba(14, 165, 233, 0.08)', border: '1px solid rgba(14, 165, 233, 0.25)', borderRadius: '16px', padding: '1.1rem' }}>
-                  <div style={{ fontSize: '0.8rem', color: '#38bdf8', fontWeight: 'bold', marginBottom: '0.3rem' }}>💡 تلميح للمدير</div>
-                  <div style={{ fontSize: '0.82rem', color: 'var(--text-secondary)', lineHeight: '1.4' }}>
-                    يمكنك تعديل أي بيانات بالطلب المرفوض (المبلغ، البند، التفاصيل) ثم اضغط <strong>موافقة / اعتماد</strong> لإجازته ورده للنظام.
-                  </div>
+                {/* Sub-tab pills */}
+                <div style={{ display: 'flex', gap: '0.5rem', background: 'var(--bg-secondary)', padding: '0.3rem', borderRadius: '12px', border: '1px solid var(--border-color)' }}>
+                  <button
+                    className="btn"
+                    style={{
+                      padding: '0.4rem 1rem', fontSize: '0.85rem', fontWeight: 'bold', borderRadius: '8px', border: 'none',
+                      background: approvalSubTab === 'pending' ? 'var(--primary)' : 'transparent',
+                      color: approvalSubTab === 'pending' ? '#fff' : 'var(--text-secondary)',
+                      display: 'flex', alignItems: 'center', gap: '0.4rem', cursor: 'pointer'
+                    }}
+                    onClick={() => { setApprovalSubTab('pending'); loadPendingTx(); }}
+                  >
+                    📥 المعلقة ({pendingTx.length})
+                  </button>
+                  <button
+                    className="btn"
+                    style={{
+                      padding: '0.4rem 1rem', fontSize: '0.85rem', fontWeight: 'bold', borderRadius: '8px', border: 'none',
+                      background: approvalSubTab === 'rejected' ? 'var(--danger)' : 'transparent',
+                      color: approvalSubTab === 'rejected' ? '#fff' : 'var(--text-secondary)',
+                      display: 'flex', alignItems: 'center', gap: '0.4rem', cursor: 'pointer'
+                    }}
+                    onClick={() => { setApprovalSubTab('rejected'); loadRejectedTx(); }}
+                  >
+                    🚫 المرفوضة ({rejectedTx.length})
+                  </button>
                 </div>
               </div>
 
-              <div className="table-container">
-                {rejectedTx.length === 0 ? (
-                  <div className="no-data-msg" style={{ padding: '3rem 1rem' }}>
-                    <div style={{ fontSize: '2.5rem', marginBottom: '0.5rem' }}>🎉</div>
-                    <div style={{ fontSize: '1.1rem', fontWeight: 'bold', color: 'var(--success)' }}>لا توجد أي طلبات مرفوضة بالنظام!</div>
-                    <div style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', marginTop: '0.25rem' }}>جميع طلبات الصرف المقترحة تم قبولها أو معالجة معاملاتها بنجاح.</div>
-                  </div>
-                ) : (
-                  <table>
-                    <thead>
-                      <tr>
-                        <th>رقم الإيصال والتاريخ</th>
-                        <th>الجهة طالبة الصرف</th>
-                        <th>نوع العملية / بند الصرف</th>
-                        <th>المبلغ المرفوض</th>
-                        <th>الملاحظات والإيصال</th>
-                        <th>الحالة الحاليـة</th>
-                        <th>إجراءات التعديل والاعتماد</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {rejectedTx.map((tx) => {
-                        const subTypeLabel = tx.withdrawal_sub_type === 'car' ? '🚗 مصاريف سيارات'
-                          : tx.withdrawal_sub_type === 'car_gas' ? '⛽ سيارة (جاز)'
-                            : tx.withdrawal_sub_type === 'car_oil' ? '🛢️ سيارة (زيت)'
-                              : tx.withdrawal_sub_type === 'car_other' ? '🔧 سيارة (مصاريف أخرى)'
-                                : tx.withdrawal_sub_type === 'salary' ? '💼 راتب'
-                                  : tx.withdrawal_sub_type === 'commission' ? '💰 عمولة'
-                                    : tx.withdrawal_sub_type === 'loan' ? '💸 سلفة'
-                                      : tx.withdrawal_sub_type === 'direct_rent' ? '🏢 إيجار'
-                                        : tx.withdrawal_sub_type === 'direct_operational' ? '🔧 تشغيل'
-                                          : tx.withdrawal_sub_type === 'direct_other' ? '📝 عامة أخرى'
-                                            : tx.withdrawal_sub_type === 'other' ? '📤 صرف عام' : '📤 صرف';
+              {/* SUB-VIEW 1: PENDING REQUESTS */}
+              {approvalSubTab === 'pending' && (
+                <div className="table-container">
+                  {pendingTx.length === 0 ? (
+                    <div className="no-data-msg" style={{ padding: '3rem 1rem' }}>
+                      <div style={{ fontSize: '2.5rem', marginBottom: '0.5rem' }}>✨</div>
+                      <div style={{ fontSize: '1.1rem', fontWeight: 'bold', color: 'var(--success)' }}>لا توجد طلبات صرف معلقة حالياً!</div>
+                      <div style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', marginTop: '0.25rem' }}>جميع طلبات الصرف المقترحة تم البت فيها بنجاح.</div>
+                    </div>
+                  ) : (
+                    <>
+                      {/* Bulk Actions Bar */}
+                      <div style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        flexWrap: 'wrap',
+                        gap: '1rem',
+                        background: selectedPendingTxIds.length > 0 ? 'rgba(14, 165, 233, 0.12)' : 'var(--bg-secondary)',
+                        border: selectedPendingTxIds.length > 0 ? '1px solid #0284c7' : '1px solid var(--border-color)',
+                        padding: '0.85rem 1.25rem',
+                        borderRadius: '12px',
+                        marginBottom: '1rem',
+                        transition: 'all 0.2s ease'
+                      }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.85rem' }}>
+                          <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', cursor: 'pointer', fontWeight: 'bold', fontSize: '0.9rem', userSelect: 'none' }}>
+                            <input
+                              type="checkbox"
+                              checked={pendingTx.length > 0 && selectedPendingTxIds.length === pendingTx.length}
+                              onChange={handleToggleSelectAllPending}
+                              style={{ width: '18px', height: '18px', cursor: 'pointer', accentColor: '#0284c7' }}
+                            />
+                            <span>تحديد جميع الطلبات المعلقة ({pendingTx.length})</span>
+                          </label>
 
-                        return (
-                          <tr key={tx.id} style={{ background: 'rgba(244, 63, 94, 0.02)' }}>
-                            <td>
-                              <div style={{ fontWeight: 'bold', color: 'var(--danger)' }}>TX-{String(tx.id).padStart(6, '0')}</div>
-                              <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)', marginTop: '0.15rem' }}>
-                                {new Date(tx.date).toLocaleString('en-US')}
-                              </div>
-                            </td>
-                            <td>
-                              <div>
-                                <strong style={{ color: 'var(--text-primary)' }}>{tx.rep_name || 'خزينة مباشرة'}</strong>
-                                {tx.rep_code && <span style={{ fontSize: '0.78rem', color: 'var(--text-muted)', marginRight: '0.3rem' }}>({tx.rep_code})</span>}
-                              </div>
-                              {tx.agency_name && (
-                                <div style={{ fontSize: '0.75rem', color: 'var(--primary)', marginTop: '0.15rem' }}>
-                                  🏢 {tx.agency_name}
-                                </div>
-                              )}
-                            </td>
-                            <td>
-                              <span className="badge badge-withdrawal" style={{ background: 'rgba(244,63,94,0.12)', color: 'var(--danger)', border: '1px solid rgba(244,63,94,0.25)' }}>
-                                {subTypeLabel}
-                              </span>
-                            </td>
-                            <td>
-                              <strong style={{ color: 'var(--danger)', fontSize: '1.05rem' }}>
-                                {Number(tx.amount).toLocaleString('en-US', { minimumFractionDigits: 2 })} ج.م
-                              </strong>
-                            </td>
-                            <td style={{ maxWidth: '220px', fontSize: '0.85rem' }}>
-                              <div>{tx.notes || '—'}</div>
-                              {tx.receipt_image && (
-                                <div style={{ marginTop: '0.3rem' }}>
-                                  <a
-                                    href="#"
-                                    onClick={(e) => { e.preventDefault(); setActiveImageModal(tx.receipt_image); }}
-                                    style={{ display: 'inline-flex', alignItems: 'center', gap: '0.2rem', fontSize: '0.78rem', color: '#a78bfa', textDecoration: 'underline', fontWeight: 600 }}
-                                  >
-                                    📎 عرض الصورة المصورة
-                                  </a>
-                                </div>
-                              )}
-                            </td>
-                            <td>
-                              <span style={{ padding: '0.25rem 0.6rem', borderRadius: '6px', fontSize: '0.8rem', background: 'rgba(244, 63, 94, 0.15)', color: '#f43f5e', border: '1px solid rgba(244, 63, 94, 0.3)', fontWeight: 'bold' }}>
-                                ❌ طلب مرفوض
-                              </span>
-                            </td>
-                            <td>
-                              <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
-                                {currentUser.role === 'manager' && (
-                                  <>
+                          {selectedPendingTxIds.length > 0 && (
+                            <span style={{ fontSize: '0.85rem', color: '#38bdf8', fontWeight: 'bold', background: 'rgba(2, 132, 199, 0.2)', padding: '0.25rem 0.75rem', borderRadius: '8px' }}>
+                              ☑️ تم تحديد {selectedPendingTxIds.length} طلب (بإجمالي {pendingTx.filter(t => selectedPendingTxIds.includes(t.id)).reduce((sum, t) => sum + Number(t.amount || 0), 0).toLocaleString('ar-EG')} ج.م)
+                            </span>
+                          )}
+                        </div>
+
+                        {selectedPendingTxIds.length > 0 && (
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+                            <button
+                              className="btn"
+                              onClick={handleBulkApprovePending}
+                              style={{
+                                padding: '0.45rem 1.1rem',
+                                fontSize: '0.85rem',
+                                background: 'linear-gradient(135deg, #10b981, #059669)',
+                                color: '#fff',
+                                border: 'none',
+                                fontWeight: 'bold',
+                                borderRadius: '8px',
+                                display: 'flex',
+                                alignItems: 'center',
+                                gap: '0.35rem',
+                                cursor: 'pointer',
+                                boxShadow: '0 2px 8px rgba(16,185,129,0.3)'
+                              }}
+                            >
+                              ✅ موافقة واعتماد المحدد ({selectedPendingTxIds.length})
+                            </button>
+                            <button
+                              className="btn"
+                              onClick={handleBulkRejectPending}
+                              style={{
+                                padding: '0.45rem 1.1rem',
+                                fontSize: '0.85rem',
+                                background: 'rgba(239, 68, 68, 0.15)',
+                                color: '#ef4444',
+                                border: '1px solid rgba(239, 68, 68, 0.4)',
+                                fontWeight: 'bold',
+                                borderRadius: '8px',
+                                display: 'flex',
+                                alignItems: 'center',
+                                gap: '0.35rem',
+                                cursor: 'pointer'
+                              }}
+                            >
+                              ❌ رفض الطلبات المحددة ({selectedPendingTxIds.length})
+                            </button>
+                            <button
+                              className="btn btn-secondary"
+                              onClick={() => setSelectedPendingTxIds([])}
+                              style={{ padding: '0.45rem 0.75rem', fontSize: '0.8rem' }}
+                            >
+                              إلغاء التحديد
+                            </button>
+                          </div>
+                        )}
+                      </div>
+
+                      <table>
+                        <thead>
+                          <tr>
+                            <th style={{ width: '40px', textAlign: 'center' }}>
+                              <input
+                                type="checkbox"
+                                checked={pendingTx.length > 0 && selectedPendingTxIds.length === pendingTx.length}
+                                onChange={handleToggleSelectAllPending}
+                                style={{ width: '16px', height: '16px', cursor: 'pointer', accentColor: '#0284c7' }}
+                                title="تحديد / إلغاء تحديد الكل"
+                              />
+                            </th>
+                            <th>رقم الطلب والمحاسب المنشئ</th>
+                            <th>الجهة المستفيدة والسيارة</th>
+                            <th>طريقة الصرف ومصدر الخصم</th>
+                            <th>بند الصرف</th>
+                            <th>المبلغ المطلوب</th>
+                            <th>الملاحظات والإيصال</th>
+                            <th>الإجراءات والقرار</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {pendingTx.map((tx) => {
+                            const isSelected = selectedPendingTxIds.includes(tx.id);
+                            const subTypeLabel = tx.withdrawal_sub_type === 'car' ? '🚗 مصاريف سيارات'
+                              : tx.withdrawal_sub_type === 'car_gas' ? '⛽ سيارة (جاز)'
+                                : tx.withdrawal_sub_type === 'car_oil' ? '🛢️ سيارة (زيت)'
+                                  : tx.withdrawal_sub_type === 'car_other' ? '🔧 سيارة (مصاريف أخرى)'
+                                    : tx.withdrawal_sub_type === 'salary' ? '💼 راتب'
+                                      : tx.withdrawal_sub_type === 'commission' ? '💰 عمولة'
+                                        : tx.withdrawal_sub_type === 'loan' ? '💸 سلفة'
+                                          : tx.withdrawal_sub_type === 'direct_rent' ? '🏢 إيجار'
+                                            : tx.withdrawal_sub_type === 'direct_operational' ? '🔧 تشغيل'
+                                              : tx.withdrawal_sub_type === 'direct_other' ? '📝 عامة أخرى'
+                                                : tx.withdrawal_sub_type === 'other' ? '📤 صرف عام' : '📤 صرف';
+
+                            return (
+                              <tr key={tx.id} style={{ background: isSelected ? 'rgba(14, 165, 233, 0.08)' : 'rgba(245, 158, 11, 0.02)', transition: 'background 0.2s ease' }}>
+                                <td style={{ textAlign: 'center' }}>
+                                  <input
+                                    type="checkbox"
+                                    checked={isSelected}
+                                    onChange={() => handleTogglePendingSelect(tx.id)}
+                                    style={{ width: '16px', height: '16px', cursor: 'pointer', accentColor: '#0284c7' }}
+                                  />
+                                </td>
+                                <td>
+                                  <div style={{ fontWeight: 'bold', color: 'var(--warning)', fontSize: '0.95rem' }}>TX-{String(tx.id).padStart(6, '0')}</div>
+                                  <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)', marginTop: '0.15rem' }}>
+                                    {new Date(tx.date).toLocaleString('ar-EG')}
+                                  </div>
+                                  <div style={{ fontSize: '0.78rem', color: 'var(--primary)', marginTop: '0.2rem', fontWeight: 600 }}>
+                                    👤 طالب الصرف: {tx.creator_name || 'المحاسب'}
+                                  </div>
+                                </td>
+                                <td>
+                                  <div>
+                                    <strong style={{ color: 'var(--text-primary)' }}>{tx.rep_name || tx.company_name || 'خزينة مباشرة'}</strong>
+                                    {tx.rep_code && <span style={{ fontSize: '0.78rem', color: 'var(--text-muted)', marginRight: '0.3rem' }}>({tx.rep_code})</span>}
+                                  </div>
+                                  {tx.agency_name && (
+                                    <div style={{ fontSize: '0.75rem', color: 'var(--primary)', marginTop: '0.15rem' }}>
+                                      🏢 توكيل: {tx.agency_name}
+                                    </div>
+                                  )}
+                                  {tx.car_plate_number && (
+                                    <div style={{ fontSize: '0.78rem', color: '#fb923c', marginTop: '0.25rem', background: 'rgba(245,158,11,0.1)', padding: '0.2rem 0.5rem', borderRadius: '6px', display: 'inline-block' }}>
+                                      🚗 سيارة: {tx.car_plate_number} {tx.car_driver_name ? `(${tx.car_driver_name})` : ''} {tx.car_odometer_km ? `— ${tx.car_odometer_km} كم` : ''}
+                                    </div>
+                                  )}
+                                </td>
+                                <td>
+                                  {tx.payment_method === 'bank_transfer' ? (
+                                    <div>
+                                      <span className="badge badge-company-transfer" style={{ fontSize: '0.8rem' }}>🏦 تحويل بنكي</span>
+                                      <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', marginTop: '0.2rem' }}>
+                                        {tx.bank_name || 'حساب بنكي'} {tx.bank_account_number ? `(${tx.bank_account_number})` : ''}
+                                      </div>
+                                    </div>
+                                  ) : (
+                                    <div>
+                                      <span className="badge badge-deposit" style={{ fontSize: '0.8rem', background: 'rgba(16,185,129,0.1)', color: 'var(--success)' }}>💵 نقداً بالخزينة</span>
+                                    </div>
+                                  )}
+                                </td>
+                                <td>
+                                  <span className="badge badge-withdrawal" style={{ background: 'rgba(245, 158, 11, 0.12)', color: 'var(--warning)', border: '1px solid rgba(245, 158, 11, 0.25)', fontSize: '0.85rem' }}>
+                                    {subTypeLabel}
+                                  </span>
+                                </td>
+                                <td>
+                                  <strong style={{ color: 'var(--danger)', fontSize: '1.1rem', fontWeight: 900 }}>
+                                    {Number(tx.amount).toLocaleString('ar-EG', { minimumFractionDigits: 2 })} ج.م
+                                  </strong>
+                                </td>
+                                <td style={{ maxWidth: '200px', fontSize: '0.85rem' }}>
+                                  <div>{tx.notes || '—'}</div>
+                                  {tx.receipt_image && (
+                                    <div style={{ marginTop: '0.3rem' }}>
+                                      <a
+                                        href="#"
+                                        onClick={(e) => { e.preventDefault(); setActiveImageModal(tx.receipt_image); }}
+                                        style={{ display: 'inline-flex', alignItems: 'center', gap: '0.2rem', fontSize: '0.78rem', color: '#a78bfa', textDecoration: 'underline', fontWeight: 600 }}
+                                      >
+                                        📎 عرض الإيصال المرفق
+                                      </a>
+                                    </div>
+                                  )}
+                                </td>
+                                <td>
+                                  <div style={{ display: 'flex', gap: '0.35rem', flexWrap: 'wrap' }}>
+                                    <button
+                                      className="btn"
+                                      style={{ padding: '0.4rem 0.75rem', fontSize: '0.8rem', background: '#0284c7', color: '#fff', border: 'none', fontWeight: 'bold', display: 'flex', alignItems: 'center', gap: '0.2rem' }}
+                                      onClick={() => setPreviewingTx(tx)}
+                                    >
+                                      🔍 معاينة التفاصيل
+                                    </button>
+                                    <button
+                                      className="btn btn-primary"
+                                      style={{ padding: '0.4rem 0.75rem', fontSize: '0.8rem', background: 'linear-gradient(135deg, var(--success), #059669)', border: 'none', fontWeight: 'bold' }}
+                                      onClick={() => handleApproveTx(tx.id)}
+                                    >
+                                      ✔️ موافقة
+                                    </button>
                                     <button
                                       className="btn btn-secondary"
-                                      style={{ padding: '0.35rem 0.7rem', fontSize: '0.78rem' }}
+                                      style={{ padding: '0.4rem 0.65rem', fontSize: '0.8rem' }}
                                       onClick={() => {
                                         setEditingTx({
                                           ...tx,
@@ -3864,107 +3742,530 @@ ${tx.notes ? `<div class="notes-box"><strong>ملاحظات:</strong>${tx.notes}
                                         setEditError('');
                                         setEditSuccess('');
                                       }}
-                                      title="تعديل المبلغ أو تفاصيل هذا الطلب المرفوض"
                                     >
                                       ✏️ تعديل
                                     </button>
                                     <button
-                                      className="btn btn-primary"
-                                      style={{ padding: '0.35rem 0.7rem', fontSize: '0.78rem', background: 'linear-gradient(135deg, var(--success), var(--success-hover))', border: 'none' }}
-                                      onClick={() => handleApproveTx(tx.id)}
-                                      title="إعادة الاعتماد والموافقة الرسمية على هذا الطلب"
+                                      className="btn btn-secondary"
+                                      style={{ padding: '0.4rem 0.65rem', fontSize: '0.8rem', backgroundColor: 'var(--danger-bg)', color: 'var(--danger)', borderColor: 'rgba(244, 63, 94, 0.2)' }}
+                                      onClick={() => handleRejectTx(tx.id)}
                                     >
-                                      ✔️ موافقة / اعتماد
+                                      ❌ رفض
                                     </button>
+                                  </div>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </>
+                  )}
+                </div>
+              )}
+
+              {/* SUB-VIEW 2: REJECTED REQUESTS */}
+              {approvalSubTab === 'rejected' && (
+                <div>
+                  {/* KPI Banner for Rejected Requests */}
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '1rem', margin: '0 0 1.5rem 0' }}>
+                    <div style={{ background: 'rgba(244, 63, 94, 0.08)', border: '1px solid rgba(244, 63, 94, 0.25)', borderRadius: '16px', padding: '1.1rem' }}>
+                      <div style={{ fontSize: '0.8rem', color: '#f87171', fontWeight: 'bold', marginBottom: '0.3rem' }}>🔢 إجمالي الطلبات المرفوضة</div>
+                      <div style={{ fontSize: '1.6rem', fontWeight: 900, color: 'var(--danger)' }}>
+                        {rejectedTx.length.toLocaleString('en-US')} <small style={{ fontSize: '0.8rem' }}>طلب</small>
+                      </div>
+                    </div>
+
+                    <div style={{ background: 'rgba(245, 158, 11, 0.08)', border: '1px solid rgba(245, 158, 11, 0.25)', borderRadius: '16px', padding: '1.1rem' }}>
+                      <div style={{ fontSize: '0.8rem', color: '#fbbf24', fontWeight: 'bold', marginBottom: '0.3rem' }}>💰 مجموع المبالغ المرفوضة</div>
+                      <div style={{ fontSize: '1.6rem', fontWeight: 900, color: '#f59e0b' }}>
+                        {rejectedTx.reduce((sum, tx) => sum + Number(tx.amount || 0), 0).toLocaleString('en-US', { minimumFractionDigits: 2 })} <small style={{ fontSize: '0.8rem' }}>ج.م</small>
+                      </div>
+                    </div>
+
+                    <div style={{ background: 'rgba(14, 165, 233, 0.08)', border: '1px solid rgba(14, 165, 233, 0.25)', borderRadius: '16px', padding: '1.1rem' }}>
+                      <div style={{ fontSize: '0.8rem', color: '#38bdf8', fontWeight: 'bold', marginBottom: '0.3rem' }}>💡 تلميح للمدير</div>
+                      <div style={{ fontSize: '0.82rem', color: 'var(--text-secondary)', lineHeight: '1.4' }}>
+                        يمكنك تعديل أي بيانات بالطلب المرفوض (المبلغ، البند، التفاصيل) ثم اضغط <strong>موافقة / اعتماد</strong> لإجازته ورده للنظام.
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="table-container">
+                    {rejectedTx.length === 0 ? (
+                      <div className="no-data-msg" style={{ padding: '3rem 1rem' }}>
+                        <div style={{ fontSize: '2.5rem', marginBottom: '0.5rem' }}>🎉</div>
+                        <div style={{ fontSize: '1.1rem', fontWeight: 'bold', color: 'var(--success)' }}>لا توجد أي طلبات مرفوضة بالنظام!</div>
+                        <div style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', marginTop: '0.25rem' }}>جميع طلبات الصرف المقترحة تم قبولها أو معالجة معاملاتها بنجاح.</div>
+                      </div>
+                    ) : (
+                      <table>
+                        <thead>
+                          <tr>
+                            <th>رقم الإيصال والتاريخ</th>
+                            <th>الجهة طالبة الصرف</th>
+                            <th>نوع العملية / بند الصرف</th>
+                            <th>المبلغ المرفوض</th>
+                            <th>الملاحظات والإيصال</th>
+                            <th>الحالة الحاليـة</th>
+                            <th>إجراءات التعديل والاعتماد</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {rejectedTx.map((tx) => {
+                            const subTypeLabel = tx.withdrawal_sub_type === 'car' ? '🚗 مصاريف سيارات'
+                              : tx.withdrawal_sub_type === 'car_gas' ? '⛽ سيارة (جاز)'
+                                : tx.withdrawal_sub_type === 'car_oil' ? '🛢️ سيارة (زيت)'
+                                  : tx.withdrawal_sub_type === 'car_other' ? '🔧 سيارة (مصاريف أخرى)'
+                                    : tx.withdrawal_sub_type === 'salary' ? '💼 راتب'
+                                      : tx.withdrawal_sub_type === 'commission' ? '💰 عمولة'
+                                        : tx.withdrawal_sub_type === 'loan' ? '💸 سلفة'
+                                          : tx.withdrawal_sub_type === 'direct_rent' ? '🏢 إيجار'
+                                            : tx.withdrawal_sub_type === 'direct_operational' ? '🔧 تشغيل'
+                                              : tx.withdrawal_sub_type === 'direct_other' ? '📝 عامة أخرى'
+                                                : tx.withdrawal_sub_type === 'other' ? '📤 صرف عام' : '📤 صرف';
+
+                            return (
+                              <tr key={tx.id} style={{ background: 'rgba(244, 63, 94, 0.02)' }}>
+                                <td>
+                                  <div style={{ fontWeight: 'bold', color: 'var(--danger)' }}>TX-{String(tx.id).padStart(6, '0')}</div>
+                                  <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)', marginTop: '0.15rem' }}>
+                                    {new Date(tx.date).toLocaleString('en-US')}
+                                  </div>
+                                </td>
+                                <td>
+                                  <div>
+                                    <strong style={{ color: 'var(--text-primary)' }}>{tx.rep_name || 'خزينة مباشرة'}</strong>
+                                    {tx.rep_code && <span style={{ fontSize: '0.78rem', color: 'var(--text-muted)', marginRight: '0.3rem' }}>({tx.rep_code})</span>}
+                                  </div>
+                                  {tx.agency_name && (
+                                    <div style={{ fontSize: '0.75rem', color: 'var(--primary)', marginTop: '0.15rem' }}>
+                                      🏢 {tx.agency_name}
+                                    </div>
+                                  )}
+                                </td>
+                                <td>
+                                  <span className="badge badge-withdrawal" style={{ background: 'rgba(244,63,94,0.12)', color: 'var(--danger)', border: '1px solid rgba(244,63,94,0.25)' }}>
+                                    {subTypeLabel}
+                                  </span>
+                                </td>
+                                <td>
+                                  <strong style={{ color: 'var(--danger)', fontSize: '1.05rem' }}>
+                                    {Number(tx.amount).toLocaleString('en-US', { minimumFractionDigits: 2 })} ج.م
+                                  </strong>
+                                </td>
+                                <td style={{ maxWidth: '220px', fontSize: '0.85rem' }}>
+                                  <div>{tx.notes || '—'}</div>
+                                  {tx.receipt_image && (
+                                    <div style={{ marginTop: '0.3rem' }}>
+                                      <a
+                                        href="#"
+                                        onClick={(e) => { e.preventDefault(); setActiveImageModal(tx.receipt_image); }}
+                                        style={{ display: 'inline-flex', alignItems: 'center', gap: '0.2rem', fontSize: '0.78rem', color: '#a78bfa', textDecoration: 'underline', fontWeight: 600 }}
+                                      >
+                                        📎 عرض الصورة المصورة
+                                      </a>
+                                    </div>
+                                  )}
+                                </td>
+                                <td>
+                                  <span style={{ padding: '0.25rem 0.6rem', borderRadius: '6px', fontSize: '0.8rem', background: 'rgba(244, 63, 94, 0.15)', color: '#f43f5e', border: '1px solid rgba(244, 63, 94, 0.3)', fontWeight: 'bold' }}>
+                                    ❌ طلب مرفوض
+                                  </span>
+                                </td>
+                                <td>
+                                  <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
+                                    {currentUser.role === 'manager' && (
+                                      <>
+                                        <button
+                                          className="btn btn-secondary"
+                                          style={{ padding: '0.35rem 0.7rem', fontSize: '0.78rem' }}
+                                          onClick={() => {
+                                            setEditingTx({
+                                              ...tx,
+                                              denominations: {
+                                                denom_200: tx.denom_200 || 0,
+                                                denom_100: tx.denom_100 || 0,
+                                                denom_50: tx.denom_50 || 0,
+                                                denom_20: tx.denom_20 || 0,
+                                                denom_10: tx.denom_10 || 0,
+                                                denom_5: tx.denom_5 || 0,
+                                                denom_1: tx.denom_1 || 0
+                                              }
+                                            });
+                                            setEditError('');
+                                            setEditSuccess('');
+                                          }}
+                                          title="تعديل المبلغ أو تفاصيل هذا الطلب المرفوض"
+                                        >
+                                          ✏️ تعديل
+                                        </button>
+                                        <button
+                                          className="btn btn-primary"
+                                          style={{ padding: '0.35rem 0.7rem', fontSize: '0.78rem', background: 'linear-gradient(135deg, var(--success), var(--success-hover))', border: 'none' }}
+                                          onClick={() => handleApproveTx(tx.id)}
+                                          title="إعادة الاعتماد والموافقة الرسمية على هذا الطلب"
+                                        >
+                                          ✔️ موافقة / اعتماد
+                                        </button>
+                                        <button
+                                          className="btn btn-secondary"
+                                          style={{ padding: '0.35rem 0.7rem', fontSize: '0.78rem', backgroundColor: 'var(--danger-bg)', color: 'var(--danger)', borderColor: 'rgba(244, 63, 94, 0.2)' }}
+                                          onClick={() => handleDeleteTransaction(tx.id)}
+                                          title="حذف هذا الطلب المرفوض نهائياً"
+                                        >
+                                          🗑️ حذف
+                                        </button>
+                                      </>
+                                    )}
                                     <button
                                       className="btn btn-secondary"
-                                      style={{ padding: '0.35rem 0.7rem', fontSize: '0.78rem', backgroundColor: 'var(--danger-bg)', color: 'var(--danger)', borderColor: 'rgba(244, 63, 94, 0.2)' }}
+                                      style={{ padding: '0.35rem 0.7rem', fontSize: '0.78rem' }}
+                                      onClick={() => handlePrintReceipt(tx)}
+                                    >
+                                      🖨️ طباعة
+                                    </button>
+                                  </div>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* TRANSACTIONS TAB */}
+          {activeTab === 'transactions' && (
+            <div className="panel">
+              <div className="panel-header">
+                <h2 className="panel-title">📃 كشف المعاملات العام</h2>
+              </div>
+
+              {/* Section for Unconfirmed Transactions */}
+              {(() => {
+                const unconfirmedTx = transactions.filter(tx => {
+                  if (tx.type === 'deposit') {
+                    return tx.status === 'pending_receipt';
+                  } else if (tx.type === 'withdrawal') {
+                    return tx.status === 'pending' || tx.status === 'approved';
+                  }
+                  return false;
+                });
+                if (unconfirmedTx.length === 0) return null;
+
+                return (
+                  <div className="panel" style={{ background: 'rgba(245, 158, 11, 0.04)', border: '1px solid rgba(245, 158, 11, 0.25)', marginBottom: '2rem', marginTop: '1rem', boxShadow: 'none' }}>
+                    <div className="panel-header" style={{ borderBottom: '1px solid rgba(245, 158, 11, 0.15)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingBottom: '1rem' }}>
+                      <h3 className="panel-title" style={{ color: 'var(--warning)', display: 'flex', alignItems: 'center', gap: '0.5rem', margin: 0, fontSize: '1.15rem' }}>
+                        ⚠️ معاملات قيد المراجعة وبانتظار التأكيد ({unconfirmedTx.length})
+                      </h3>
+                      <span style={{ fontSize: '0.8rem', background: 'rgba(245,158,11,0.15)', color: 'var(--warning)', padding: '0.2rem 0.6rem', borderRadius: '20px', fontWeight: 'bold' }}>
+                        تتطلب إجراءً
+                      </span>
+                    </div>
+
+                    <div className="table-container" style={{ margin: 0, borderRadius: 0, border: 'none', background: 'transparent' }}>
+                      <table>
+                        <thead>
+                          <tr>
+                            <th>التاريخ والوقت</th>
+                            <th>الجهة المعنية</th>
+                            <th>النوع</th>
+                            <th>المبلغ</th>
+                            <th>الملاحظات</th>
+                            <th>الحالة / الإجراء المطلوب</th>
+                            <th>الإجراءات السريعة</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {unconfirmedTx.map((tx) => (
+                            <tr key={tx.id} style={{ background: 'rgba(245, 158, 11, 0.02)' }}>
+                              <td>{new Date(tx.date).toLocaleString('en-US')}</td>
+                              <td>
+                                {tx.bank_name ? (
+                                  <span>🏦 {tx.bank_name}</span>
+                                ) : (
+                                  tx.rep_name || 'خزينة مباشرة'
+                                )}
+                                {tx.rep_code && <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginRight: '0.4rem' }}>({tx.rep_code})</span>}
+                              </td>
+                              <td>
+                                <span className={`badge badge-${tx.type}`}>
+                                  {tx.type === 'deposit' ? '📥 توريد' : (
+                                    tx.withdrawal_sub_type === 'car' ? '🚗 سيارة' :
+                                      tx.withdrawal_sub_type === 'car_gas' ? '⛽ سيارة (جاز)' :
+                                        tx.withdrawal_sub_type === 'car_oil' ? '🛢️ سيارة (زيت)' :
+                                          tx.withdrawal_sub_type === 'car_other' ? '🔧 سيارة (أخرى)' :
+                                            tx.withdrawal_sub_type === 'salary' ? '💼 راتب' :
+                                              tx.withdrawal_sub_type === 'commission' ? '💰 عمولة' :
+                                                tx.withdrawal_sub_type === 'loan' ? '💸 سلفة' :
+                                                  tx.withdrawal_sub_type === 'direct_rent' ? '🏢 إيجار' :
+                                                    tx.withdrawal_sub_type === 'direct_operational' ? '🔧 تشغيل' :
+                                                      tx.withdrawal_sub_type === 'direct_other' ? '📝 عامة أخرى' :
+                                                        tx.withdrawal_sub_type === 'other' ? '📤 صرف عام' : '📤 صرف'
+                                  )}
+                                </span>
+                              </td>
+                              <td style={{ fontWeight: 'bold', color: tx.type === 'deposit' ? 'var(--success)' : 'var(--danger)' }}>
+                                {tx.amount.toLocaleString()} ج.م
+                              </td>
+                              <td style={{ fontSize: '0.85rem', maxWidth: '150px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={tx.notes}>
+                                <div>{tx.notes || '—'}</div>
+                                {tx.receipt_image && (
+                                  <div style={{ marginTop: '0.3rem' }}>
+                                    <a
+                                      href="#"
+                                      onClick={(e) => { e.preventDefault(); setActiveImageModal(tx.receipt_image); }}
+                                      style={{ display: 'inline-flex', alignItems: 'center', gap: '0.2rem', fontSize: '0.78rem', color: '#a78bfa', textDecoration: 'underline', fontWeight: 600 }}
+                                    >
+                                      📎 عرض الإيصال
+                                    </a>
+                                  </div>
+                                )}
+                              </td>
+                              <td>
+                                {tx.status === 'pending' && (
+                                  <span style={{ padding: '0.2rem 0.5rem', borderRadius: '4px', fontSize: '0.8rem', background: 'var(--warning-bg)', color: 'var(--warning)', fontWeight: 'bold' }}>
+                                    ⏳ بانتظار موافقة المدير
+                                  </span>
+                                )}
+                                {tx.status === 'pending_receipt' && (
+                                  <span style={{ padding: '0.2rem 0.5rem', borderRadius: '4px', fontSize: '0.8rem', background: 'rgba(14, 165, 233, 0.15)', color: '#38bdf8', fontWeight: 'bold' }}>
+                                    📥 بانتظار تأكيد استلام الخزينة
+                                  </span>
+                                )}
+                                {tx.status === 'approved' && (
+                                  <span style={{ padding: '0.2rem 0.5rem', borderRadius: '4px', fontSize: '0.8rem', background: 'rgba(139, 92, 246, 0.15)', color: '#a78bfa', fontWeight: 'bold' }}>
+                                    💵 معتمد - بانتظار الصرف الفعلي
+                                  </span>
+                                )}
+                              </td>
+                              <td>
+                                <div style={{ display: 'flex', gap: '0.5rem' }}>
+                                  {tx.status === 'pending_receipt' && tx.type === 'deposit' && (
+                                    <button
+                                      className="btn btn-primary"
+                                      style={{ padding: '0.3rem 0.6rem', fontSize: '0.75rem', background: 'linear-gradient(135deg, var(--success), var(--success-hover))', border: 'none' }}
+                                      onClick={async () => {
+                                        if (window.confirm('هل تؤكد استلام هذا المبلغ نقداً وإضافته للخزينة ورصيد المندوب؟')) {
+                                          try {
+                                            const res = await fetch(`/api/transactions/${tx.id}/receive`, { method: 'POST' });
+                                            if (res.ok) {
+                                              loadDashboard();
+                                              loadTransactions();
+                                              loadCarExpenses();
+                                              if (selectedCarLedger) {
+                                                loadCarLedger(selectedCarLedger);
+                                              }
+                                            } else {
+                                              const err = await res.json();
+                                              alert(err.error || 'حدث خطأ أثناء تأكيد الاستلام');
+                                            }
+                                          } catch (e) {
+                                            alert('تعذر الاتصال بالسيرفر');
+                                          }
+                                        }
+                                      }}
+                                    >
+                                      📥 تأكيد الاستلام
+                                    </button>
+                                  )}
+                                  {tx.status === 'approved' && tx.type === 'withdrawal' && (
+                                    <button
+                                      className="btn btn-primary"
+                                      style={{ padding: '0.3rem 0.6rem', fontSize: '0.75rem', background: 'linear-gradient(135deg, var(--success), var(--success-hover))', border: 'none' }}
+                                      onClick={() => {
+                                        setDisbursingTx(tx);
+                                        setDisburseError('');
+                                        setDisburseDenominations({ denom_200: 0, denom_100: 0, denom_50: 0, denom_20: 0, denom_10: 0, denom_5: 0, denom_1: 0 });
+                                      }}
+                                    >
+                                      💵 إتمام الصرف
+                                    </button>
+                                  )}
+                                  {tx.status === 'pending' && currentUser.role === 'manager' && (
+                                    <>
+                                      <button
+                                        className="btn btn-primary"
+                                        style={{ padding: '0.3rem 0.6rem', fontSize: '0.75rem', background: 'linear-gradient(135deg, var(--success), var(--success-hover))', border: 'none' }}
+                                        onClick={() => handleApproveTx(tx.id)}
+                                      >
+                                        ✔️ موافقة
+                                      </button>
+                                      <button
+                                        className="btn btn-secondary"
+                                        style={{ padding: '0.3rem 0.6rem', fontSize: '0.75rem', backgroundColor: 'var(--danger-bg)', color: 'var(--danger)', borderColor: 'rgba(244, 63, 94, 0.2)' }}
+                                        onClick={() => handleRejectTx(tx.id)}
+                                      >
+                                        ❌ رفض
+                                      </button>
+                                    </>
+                                  )}
+                                  {tx.status === 'pending' && currentUser.role !== 'manager' && (
+                                    <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)', display: 'flex', alignItems: 'center' }}>طلب معلق</span>
+                                  )}
+                                  {currentUser.role === 'manager' && (
+                                    <button
+                                      className="btn btn-secondary"
+                                      style={{ padding: '0.3rem 0.6rem', fontSize: '0.75rem', backgroundColor: 'var(--danger-bg)', color: 'var(--danger)', borderColor: 'rgba(244, 63, 94, 0.2)' }}
                                       onClick={() => handleDeleteTransaction(tx.id)}
-                                      title="حذف هذا الطلب المرفوض نهائياً"
                                     >
                                       🗑️ حذف
                                     </button>
-                                  </>
-                                )}
-                                <button
-                                  className="btn btn-secondary"
-                                  style={{ padding: '0.35rem 0.7rem', fontSize: '0.78rem' }}
-                                  onClick={() => handlePrintReceipt(tx)}
-                                >
-                                  🖨️ طباعة
-                                </button>
-                              </div>
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                )}
-              </div>
-            </div>
-          )}
-        </div>
-      )}
+                                  )}
+                                  <button
+                                    className="btn btn-secondary"
+                                    style={{ padding: '0.3rem 0.6rem', fontSize: '0.75rem' }}
+                                    onClick={() => handlePrintReceipt(tx)}
+                                  >
+                                    🖨️ طباعة
+                                  </button>
+                                </div>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                );
+              })()}
 
-      {/* TRANSACTIONS TAB */}
-      {activeTab === 'transactions' && (
-        <div className="panel">
-          <div className="panel-header">
-            <h2 className="panel-title">📃 كشف المعاملات العام</h2>
-          </div>
-
-          {/* Section for Unconfirmed Transactions */}
-          {(() => {
-            const unconfirmedTx = transactions.filter(tx => {
-              if (tx.type === 'deposit') {
-                return tx.status === 'pending_receipt';
-              } else if (tx.type === 'withdrawal') {
-                return tx.status === 'pending' || tx.status === 'approved';
-              }
-              return false;
-            });
-            if (unconfirmedTx.length === 0) return null;
-
-            return (
-              <div className="panel" style={{ background: 'rgba(245, 158, 11, 0.04)', border: '1px solid rgba(245, 158, 11, 0.25)', marginBottom: '2rem', marginTop: '1rem', boxShadow: 'none' }}>
-                <div className="panel-header" style={{ borderBottom: '1px solid rgba(245, 158, 11, 0.15)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingBottom: '1rem' }}>
-                  <h3 className="panel-title" style={{ color: 'var(--warning)', display: 'flex', alignItems: 'center', gap: '0.5rem', margin: 0, fontSize: '1.15rem' }}>
-                    ⚠️ معاملات قيد المراجعة وبانتظار التأكيد ({unconfirmedTx.length})
-                  </h3>
-                  <span style={{ fontSize: '0.8rem', background: 'rgba(245,158,11,0.15)', color: 'var(--warning)', padding: '0.2rem 0.6rem', borderRadius: '20px', fontWeight: 'bold' }}>
-                    تتطلب إجراءً
-                  </span>
+              {/* Filters Form */}
+              <form className="filter-bar" onSubmit={handleApplyFilters}>
+                <div className="form-group">
+                  <label>نوع العملية</label>
+                  <select
+                    value={filters.type}
+                    onChange={(e) => setFilters({ ...filters, type: e.target.value })}
+                  >
+                    <option value="">الكل</option>
+                    <option value="deposit">توريد فقط</option>
+                    <option value="withdrawal">صرف فقط</option>
+                  </select>
                 </div>
+                <div className="form-group">
+                  <label>حالة العملية</label>
+                  <select
+                    value={filters.status || ''}
+                    onChange={(e) => setFilters({ ...filters, status: e.target.value })}
+                  >
+                    <option value="">مكتملة ومقبولة</option>
+                    <option value="all">جميع الحالات (بما فيها المرفوضة)</option>
+                    <option value="pending">⏳ قيد المراجعة المعلقة</option>
+                    <option value="rejected">❌ الطلبات المرفوضة فقط</option>
+                  </select>
+                </div>
+                <div className="form-group">
+                  <label>المندوب</label>
+                  <select
+                    value={filters.repId}
+                    onChange={(e) => setFilters({ ...filters, repId: e.target.value, bankId: '' })}
+                  >
+                    <option value="">كل المناديب</option>
+                    {reps.map(r => (
+                      <option key={r.id} value={r.id}>{r.name} ({r.code})</option>
+                    ))}
+                  </select>
+                </div>
+                <div className="form-group">
+                  <label>الحساب البنكي</label>
+                  <select
+                    value={filters.bankId}
+                    onChange={(e) => setFilters({ ...filters, bankId: e.target.value, repId: '' })}
+                  >
+                    <option value="">كل البنوك</option>
+                    {banks.map(b => (
+                      <option key={b.id} value={b.id}>{b.name} ({b.code})</option>
+                    ))}
+                  </select>
+                </div>
+                <div className="form-group">
+                  <label>من تاريخ</label>
+                  <input
+                    type="date"
+                    value={filters.startDate}
+                    onChange={(e) => setFilters({ ...filters, startDate: e.target.value })}
+                  />
+                </div>
+                <div className="form-group">
+                  <label>إلى تاريخ</label>
+                  <input
+                    type="date"
+                    value={filters.endDate}
+                    onChange={(e) => setFilters({ ...filters, endDate: e.target.value })}
+                  />
+                </div>
+                <div style={{ display: 'flex', gap: '0.5rem' }}>
+                  <button type="submit" className="btn btn-primary">تطبيق الفلترة</button>
+                  <button type="button" className="btn btn-secondary" onClick={handleClearFilters}>إعادة تعيين</button>
+                </div>
+              </form>
 
-                <div className="table-container" style={{ margin: 0, borderRadius: 0, border: 'none', background: 'transparent' }}>
+              {/* Filtered Data Table */}
+              <div className="table-container">
+                {transactions.length === 0 ? (
+                  <div className="no-data-msg">لم يتم العثور على أي عمليات مطابقة للفلاتر المحددة.</div>
+                ) : (
                   <table>
                     <thead>
                       <tr>
                         <th>التاريخ والوقت</th>
+                        <th>كود الجهة</th>
                         <th>الجهة المعنية</th>
                         <th>النوع</th>
+                        <th>الحالة</th>
+                        <th>بواسطة</th>
                         <th>المبلغ</th>
-                        <th>الملاحظات</th>
-                        <th>الحالة / الإجراء المطلوب</th>
-                        <th>الإجراءات السريعة</th>
+                        <th>ملاحظات</th>
+                        <th>الإجراءات</th>
                       </tr>
                     </thead>
                     <tbody>
-                      {unconfirmedTx.map((tx) => (
-                        <tr key={tx.id} style={{ background: 'rgba(245, 158, 11, 0.02)' }}>
+                      {transactions.map((tx) => (
+                        <tr key={tx.id}>
                           <td>{new Date(tx.date).toLocaleString('en-US')}</td>
                           <td>
-                            {tx.bank_name ? (
+                            {tx.type === 'company_transfer' && tx.company_code ? (
+                              <strong style={{ color: '#22d3ee' }}>{tx.company_code}</strong>
+                            ) : tx.bank_code ? (
+                              <strong style={{ color: 'var(--primary)' }}>{tx.bank_code}</strong>
+                            ) : (
+                              tx.rep_code || '—'
+                            )}
+                          </td>
+                          <td>
+                            {tx.type === 'company_transfer' ? (
+                              <div>
+                                <div>{tx.payment_method === 'cash' ? '💵 الخزينة المباشرة' : `🏦 ${tx.bank_name || 'البنك'}`} ➔ 🏢 {tx.company_name}</div>
+                              </div>
+                            ) : tx.type === 'bank_transfer' ? (
+                              <div>
+                                <div>🏦 {tx.bank_name || 'البنك المصدر'} ➔ 🏦 {tx.to_bank_name || 'البنك المستلم'}</div>
+                              </div>
+                            ) : tx.bank_name ? (
                               <span>🏦 {tx.bank_name}</span>
                             ) : (
-                              tx.rep_name || 'خزينة مباشرة'
+                              <div>
+                                <div style={{ fontWeight: 600 }}>{tx.rep_name || 'خزينة مباشرة'}</div>
+                                {tx.rep_name && (
+                                  <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: '0.15rem' }}>
+                                    {tx.agency_name && <span>🏢 {tx.agency_name}</span>}
+                                    {tx.agency_name && tx.supervisor_name && <span> | </span>}
+                                    {tx.supervisor_name && <span>👤 مشرف: {tx.supervisor_name}</span>}
+                                  </div>
+                                )}
+                              </div>
                             )}
-                            {tx.rep_code && <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginRight: '0.4rem' }}>({tx.rep_code})</span>}
                           </td>
                           <td>
                             <span className={`badge badge-${tx.type}`}>
-                              {tx.type === 'deposit' ? '📥 توريد' : (
+                              {tx.type === 'deposit' ? '📥 توريد' : tx.type === 'withdrawal' ? (
                                 tx.withdrawal_sub_type === 'car' ? '🚗 سيارة' :
                                   tx.withdrawal_sub_type === 'car_gas' ? '⛽ سيارة (جاز)' :
                                     tx.withdrawal_sub_type === 'car_oil' ? '🛢️ سيارة (زيت)' :
@@ -3976,60 +4277,106 @@ ${tx.notes ? `<div class="notes-box"><strong>ملاحظات:</strong>${tx.notes}
                                                 tx.withdrawal_sub_type === 'direct_operational' ? '🔧 تشغيل' :
                                                   tx.withdrawal_sub_type === 'direct_other' ? '📝 عامة أخرى' :
                                                     tx.withdrawal_sub_type === 'other' ? '📤 صرف عام' : '📤 صرف'
-                              )}
+                              ) : tx.type === 'company_transfer' ? '🏢 حوالة' : tx.type === 'bank_transfer' ? '🏦 تحويل بنكي' : '🔄 تسوية'}
                             </span>
                           </td>
-                          <td style={{ fontWeight: 'bold', color: tx.type === 'deposit' ? 'var(--success)' : 'var(--danger)' }}>
-                            {tx.amount.toLocaleString()} ج.م
+                          <td>
+                            {tx.status === 'pending' ? (
+                              <span style={{ padding: '0.2rem 0.5rem', borderRadius: '4px', fontSize: '0.8rem', background: 'var(--warning-bg)', color: 'var(--warning)', fontWeight: 'bold' }}>⏳ قيد المراجعة</span>
+                            ) : tx.status === 'rejected' ? (
+                              <span style={{ padding: '0.2rem 0.5rem', borderRadius: '4px', fontSize: '0.8rem', background: 'var(--danger-bg)', color: 'var(--danger)', fontWeight: 'bold' }}>❌ مرفوض</span>
+                            ) : tx.type === 'exchange' ? (
+                              <span style={{ padding: '0.2rem 0.5rem', borderRadius: '4px', fontSize: '0.8rem', background: 'rgba(139, 92, 246, 0.15)', color: '#c084fc', border: '1px solid rgba(139, 92, 246, 0.25)', fontWeight: 'bold' }}>🔄 تسوية فئات</span>
+                            ) : tx.type === 'company_transfer' ? (
+                              <span style={{ padding: '0.2rem 0.5rem', borderRadius: '4px', fontSize: '0.8rem', background: 'rgba(6,182,212,0.15)', color: '#22d3ee', border: '1px solid rgba(6,182,212,0.25)', fontWeight: 'bold' }}>🏢 تم التحويل</span>
+                            ) : tx.type === 'bank_transfer' ? (
+                              <span style={{ padding: '0.2rem 0.5rem', borderRadius: '4px', fontSize: '0.8rem', background: 'rgba(59,130,246,0.15)', color: '#60a5fa', border: '1px solid rgba(59,130,246,0.25)', fontWeight: 'bold' }}>🏦 تم التحويل بين البنوك</span>
+                            ) : tx.type === 'deposit' ? (
+                              <span style={{ padding: '0.2rem 0.5rem', borderRadius: '4px', fontSize: '0.8rem', background: 'var(--success-bg)', color: 'var(--success)', fontWeight: 'bold' }}>✔️ مكتمل - تم التوريد</span>
+                            ) : tx.status === 'approved' ? (
+                              <span style={{ padding: '0.2rem 0.5rem', borderRadius: '4px', fontSize: '0.8rem', background: 'rgba(124,58,237,0.15)', color: '#c4b5fd', border: '1px solid rgba(124,58,237,0.25)', fontWeight: 'bold' }}>✓ معتمد - بانتظار التسليم</span>
+                            ) : (
+                              <span style={{ padding: '0.2rem 0.5rem', borderRadius: '4px', fontSize: '0.8rem', background: 'var(--success-bg)', color: 'var(--success)', fontWeight: 'bold' }}>✔️ مكتمل - تم الصرف</span>
+                            )}
                           </td>
-                          <td style={{ fontSize: '0.85rem', maxWidth: '150px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={tx.notes}>
-                            <div>{tx.notes || '—'}</div>
-                            {tx.receipt_image && (
-                              <div style={{ marginTop: '0.3rem' }}>
-                                <a
-                                  href="#"
-                                  onClick={(e) => { e.preventDefault(); setActiveImageModal(tx.receipt_image); }}
-                                  style={{ display: 'inline-flex', alignItems: 'center', gap: '0.2rem', fontSize: '0.78rem', color: '#a78bfa', textDecoration: 'underline', fontWeight: 600 }}
-                                >
-                                  📎 عرض الإيصال
-                                </a>
+                          <td>
+                            <div style={{ fontWeight: 600 }}>{tx.creator_name || '—'}</div>
+                            {tx.approver_name && (
+                              <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: '0.15rem' }}>
+                                🔑 اعتماد: {tx.approver_name}
                               </div>
                             )}
                           </td>
                           <td>
-                            {tx.status === 'pending' && (
-                              <span style={{ padding: '0.2rem 0.5rem', borderRadius: '4px', fontSize: '0.8rem', background: 'var(--warning-bg)', color: 'var(--warning)', fontWeight: 'bold' }}>
-                                ⏳ بانتظار موافقة المدير
-                              </span>
-                            )}
-                            {tx.status === 'pending_receipt' && (
-                              <span style={{ padding: '0.2rem 0.5rem', borderRadius: '4px', fontSize: '0.8rem', background: 'rgba(14, 165, 233, 0.15)', color: '#38bdf8', fontWeight: 'bold' }}>
-                                📥 بانتظار تأكيد استلام الخزينة
-                              </span>
-                            )}
-                            {tx.status === 'approved' && (
-                              <span style={{ padding: '0.2rem 0.5rem', borderRadius: '4px', fontSize: '0.8rem', background: 'rgba(139, 92, 246, 0.15)', color: '#a78bfa', fontWeight: 'bold' }}>
-                                💵 معتمد - بانتظار الصرف الفعلي
-                              </span>
+                            <span className={`amount-${tx.type}`} style={{ color: tx.type === 'bank_transfer' ? '#60a5fa' : '' }}>
+                              {(tx.type === 'withdrawal' || tx.type === 'company_transfer') ? '-' : ''}
+                              {Number(tx.amount).toLocaleString('en-US', { minimumFractionDigits: 2 })} ج.م
+                            </span>
+                          </td>
+                          <td>
+                            {tx.notes || 'لا يوجد'}
+                            {tx.type === 'exchange' ? (
+                              <div className="denoms-list-tag" title="تفاصيل فئات التبديل والتسوية">
+                                <span style={{ color: 'var(--success)', fontWeight: 'bold' }}>📥 استلام:</span> {[
+                                  tx.denom_200 > 0 && <span key="inc-200" className="denom-pill">200×<span>{tx.denom_200}</span></span>,
+                                  tx.denom_100 > 0 && <span key="inc-100" className="denom-pill">100×<span>{tx.denom_100}</span></span>,
+                                  tx.denom_50 > 0 && <span key="inc-50" className="denom-pill">50×<span>{tx.denom_50}</span></span>,
+                                  tx.denom_20 > 0 && <span key="inc-20" className="denom-pill">20×<span>{tx.denom_20}</span></span>,
+                                  tx.denom_10 > 0 && <span key="inc-10" className="denom-pill">10×<span>{tx.denom_10}</span></span>,
+                                  tx.denom_5 > 0 && <span key="inc-5" className="denom-pill">5×<span>{tx.denom_5}</span></span>,
+                                  tx.denom_1 > 0 && <span key="inc-1" className="denom-pill">1×<span>{tx.denom_1}</span></span>
+                                ].filter(Boolean)}
+                                <span style={{ color: 'var(--danger)', fontWeight: 'bold', marginRight: '0.5rem' }}>📤 تسليم:</span> {[
+                                  tx.denom_200 < 0 && <span key="out-200" className="denom-pill">200×<span>{Math.abs(tx.denom_200)}</span></span>,
+                                  tx.denom_100 < 0 && <span key="out-100" className="denom-pill">100×<span>{Math.abs(tx.denom_100)}</span></span>,
+                                  tx.denom_50 < 0 && <span key="out-50" className="denom-pill">50×<span>{Math.abs(tx.denom_50)}</span></span>,
+                                  tx.denom_20 < 0 && <span key="out-20" className="denom-pill">20×<span>{Math.abs(tx.denom_20)}</span></span>,
+                                  tx.denom_10 < 0 && <span key="out-10" className="denom-pill">10×<span>{Math.abs(tx.denom_10)}</span></span>,
+                                  tx.denom_5 < 0 && <span key="out-5" className="denom-pill">5×<span>{Math.abs(tx.denom_5)}</span></span>,
+                                  tx.denom_1 < 0 && <span key="out-1" className="denom-pill">1×<span>{Math.abs(tx.denom_1)}</span></span>
+                                ].filter(Boolean)}
+                              </div>
+                            ) : (
+                              (tx.denom_200 > 0 || tx.denom_100 > 0 || tx.denom_50 > 0 || tx.denom_20 > 0 || tx.denom_10 > 0 || tx.denom_5 > 0 || tx.denom_1 > 0) && (
+                                <div className="denoms-list-tag" title="تفاصيل فئات المبلغ النقدية">
+                                  💵 الفئات: {[
+                                    tx.denom_200 > 0 && <span key="200" className="denom-pill">200×<span>{tx.denom_200}</span></span>,
+                                    tx.denom_100 > 0 && <span key="100" className="denom-pill">100×<span>{tx.denom_100}</span></span>,
+                                    tx.denom_50 > 0 && <span key="50" className="denom-pill">50×<span>{tx.denom_50}</span></span>,
+                                    tx.denom_20 > 0 && <span key="20" className="denom-pill">20×<span>{tx.denom_20}</span></span>,
+                                    tx.denom_10 > 0 && <span key="10" className="denom-pill">10×<span>{tx.denom_10}</span></span>,
+                                    tx.denom_5 > 0 && <span key="5" className="denom-pill">5×<span>{tx.denom_5}</span></span>,
+                                    tx.denom_1 > 0 && <span key="1" className="denom-pill">1×<span>{tx.denom_1}</span></span>
+                                  ].filter(Boolean)}
+                                </div>
+                              )
                             )}
                           </td>
                           <td>
-                            <div style={{ display: 'flex', gap: '0.5rem' }}>
+                            <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
+                              {(tx.status === 'approved' || tx.status === 'disbursed' || tx.status === null) && (
+                                <button
+                                  className="btn btn-secondary"
+                                  style={{ padding: '0.4rem 0.8rem', fontSize: '0.8rem', backgroundColor: 'rgba(14,165,233,0.1)', color: 'var(--primary)', borderColor: 'rgba(14,165,233,0.25)' }}
+                                  onClick={() => handlePrintReceipt(tx)}
+                                >
+                                  🖨️ طباعة
+                                </button>
+                              )}
                               {tx.status === 'pending_receipt' && tx.type === 'deposit' && (
                                 <button
                                   className="btn btn-primary"
-                                  style={{ padding: '0.3rem 0.6rem', fontSize: '0.75rem', background: 'linear-gradient(135deg, var(--success), var(--success-hover))', border: 'none' }}
+                                  style={{ padding: '0.4rem 0.8rem', fontSize: '0.8rem', background: 'linear-gradient(135deg, var(--success), var(--success-hover))', boxShadow: 'none' }}
                                   onClick={async () => {
                                     if (window.confirm('هل تؤكد استلام هذا المبلغ نقداً وإضافته للخزينة ورصيد المندوب؟')) {
                                       try {
-                                        const res = await fetch(`/api/transactions/${tx.id}/receive`, { method: 'POST' });
+                                        const res = await fetch(`/api/transactions/${tx.id}/receive`, {
+                                          method: 'POST'
+                                        });
                                         if (res.ok) {
                                           loadDashboard();
                                           loadTransactions();
                                           loadCarExpenses();
-                                          if (selectedCarLedger) {
-                                            loadCarLedger(selectedCarLedger);
-                                          }
                                         } else {
                                           const err = await res.json();
                                           alert(err.error || 'حدث خطأ أثناء تأكيد الاستلام');
@@ -4046,7 +4393,7 @@ ${tx.notes ? `<div class="notes-box"><strong>ملاحظات:</strong>${tx.notes}
                               {tx.status === 'approved' && tx.type === 'withdrawal' && (
                                 <button
                                   className="btn btn-primary"
-                                  style={{ padding: '0.3rem 0.6rem', fontSize: '0.75rem', background: 'linear-gradient(135deg, var(--success), var(--success-hover))', border: 'none' }}
+                                  style={{ padding: '0.4rem 0.8rem', fontSize: '0.8rem', background: 'linear-gradient(135deg, var(--success), var(--success-hover))', boxShadow: 'none' }}
                                   onClick={() => {
                                     setDisbursingTx(tx);
                                     setDisburseError('');
@@ -4056,709 +4403,235 @@ ${tx.notes ? `<div class="notes-box"><strong>ملاحظات:</strong>${tx.notes}
                                   💵 إتمام الصرف
                                 </button>
                               )}
-                              {tx.status === 'pending' && currentUser.role === 'manager' && (
+                              {currentUser.role === 'manager' && (
                                 <>
                                   <button
-                                    className="btn btn-primary"
-                                    style={{ padding: '0.3rem 0.6rem', fontSize: '0.75rem', background: 'linear-gradient(135deg, var(--success), var(--success-hover))', border: 'none' }}
-                                    onClick={() => handleApproveTx(tx.id)}
+                                    className="btn btn-secondary"
+                                    style={{ padding: '0.4rem 0.8rem', fontSize: '0.8rem' }}
+                                    onClick={() => {
+                                      setEditingTx({
+                                        ...tx,
+                                        denominations: {
+                                          denom_200: tx.denom_200 || 0,
+                                          denom_100: tx.denom_100 || 0,
+                                          denom_50: tx.denom_50 || 0,
+                                          denom_20: tx.denom_20 || 0,
+                                          denom_10: tx.denom_10 || 0,
+                                          denom_5: tx.denom_5 || 0,
+                                          denom_1: tx.denom_1 || 0
+                                        }
+                                      });
+                                      setEditError('');
+                                      setEditSuccess('');
+                                    }}
                                   >
-                                    ✔️ موافقة
+                                    ✏️ تعديل
                                   </button>
                                   <button
                                     className="btn btn-secondary"
-                                    style={{ padding: '0.3rem 0.6rem', fontSize: '0.75rem', backgroundColor: 'var(--danger-bg)', color: 'var(--danger)', borderColor: 'rgba(244, 63, 94, 0.2)' }}
-                                    onClick={() => handleRejectTx(tx.id)}
+                                    style={{ padding: '0.4rem 0.8rem', fontSize: '0.8rem', backgroundColor: 'var(--danger-bg)', color: 'var(--danger)', borderColor: 'rgba(244, 63, 94, 0.2)' }}
+                                    onClick={() => handleDeleteTransaction(tx.id)}
                                   >
-                                    ❌ رفض
+                                    🗑️ حذف
                                   </button>
                                 </>
                               )}
-                              {tx.status === 'pending' && currentUser.role !== 'manager' && (
-                                <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)', display: 'flex', alignItems: 'center' }}>طلب معلق</span>
-                              )}
-                              {currentUser.role === 'manager' && (
-                                <button
-                                  className="btn btn-secondary"
-                                  style={{ padding: '0.3rem 0.6rem', fontSize: '0.75rem', backgroundColor: 'var(--danger-bg)', color: 'var(--danger)', borderColor: 'rgba(244, 63, 94, 0.2)' }}
-                                  onClick={() => handleDeleteTransaction(tx.id)}
-                                >
-                                  🗑️ حذف
-                                </button>
-                              )}
-                              <button
-                                className="btn btn-secondary"
-                                style={{ padding: '0.3rem 0.6rem', fontSize: '0.75rem' }}
-                                onClick={() => handlePrintReceipt(tx)}
-                              >
-                                🖨️ طباعة
-                              </button>
                             </div>
                           </td>
                         </tr>
                       ))}
                     </tbody>
                   </table>
-                </div>
+                )}
               </div>
-            );
-          })()}
+            </div>
+          )}
 
-          {/* Filters Form */}
-          <form className="filter-bar" onSubmit={handleApplyFilters}>
-            <div className="form-group">
-              <label>نوع العملية</label>
-              <select
-                value={filters.type}
-                onChange={(e) => setFilters({ ...filters, type: e.target.value })}
-              >
-                <option value="">الكل</option>
-                <option value="deposit">توريد فقط</option>
-                <option value="withdrawal">صرف فقط</option>
-              </select>
-            </div>
-            <div className="form-group">
-              <label>حالة العملية</label>
-              <select
-                value={filters.status || ''}
-                onChange={(e) => setFilters({ ...filters, status: e.target.value })}
-              >
-                <option value="">مكتملة ومقبولة</option>
-                <option value="all">جميع الحالات (بما فيها المرفوضة)</option>
-                <option value="pending">⏳ قيد المراجعة المعلقة</option>
-                <option value="rejected">❌ الطلبات المرفوضة فقط</option>
-              </select>
-            </div>
-            <div className="form-group">
-              <label>المندوب</label>
-              <select
-                value={filters.repId}
-                onChange={(e) => setFilters({ ...filters, repId: e.target.value, bankId: '' })}
-              >
-                <option value="">كل المناديب</option>
-                {reps.map(r => (
-                  <option key={r.id} value={r.id}>{r.name} ({r.code})</option>
-                ))}
-              </select>
-            </div>
-            <div className="form-group">
-              <label>الحساب البنكي</label>
-              <select
-                value={filters.bankId}
-                onChange={(e) => setFilters({ ...filters, bankId: e.target.value, repId: '' })}
-              >
-                <option value="">كل البنوك</option>
-                {banks.map(b => (
-                  <option key={b.id} value={b.id}>{b.name} ({b.code})</option>
-                ))}
-              </select>
-            </div>
-            <div className="form-group">
-              <label>من تاريخ</label>
-              <input
-                type="date"
-                value={filters.startDate}
-                onChange={(e) => setFilters({ ...filters, startDate: e.target.value })}
-              />
-            </div>
-            <div className="form-group">
-              <label>إلى تاريخ</label>
-              <input
-                type="date"
-                value={filters.endDate}
-                onChange={(e) => setFilters({ ...filters, endDate: e.target.value })}
-              />
-            </div>
-            <div style={{ display: 'flex', gap: '0.5rem' }}>
-              <button type="submit" className="btn btn-primary">تطبيق الفلترة</button>
-              <button type="button" className="btn btn-secondary" onClick={handleClearFilters}>إعادة تعيين</button>
-            </div>
-          </form>
-
-          {/* Filtered Data Table */}
-          <div className="table-container">
-            {transactions.length === 0 ? (
-              <div className="no-data-msg">لم يتم العثور على أي عمليات مطابقة للفلاتر المحددة.</div>
-            ) : (
-              <table>
-                <thead>
-                  <tr>
-                    <th>التاريخ والوقت</th>
-                    <th>كود الجهة</th>
-                    <th>الجهة المعنية</th>
-                    <th>النوع</th>
-                    <th>الحالة</th>
-                    <th>بواسطة</th>
-                    <th>المبلغ</th>
-                    <th>ملاحظات</th>
-                    <th>الإجراءات</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {transactions.map((tx) => (
-                    <tr key={tx.id}>
-                      <td>{new Date(tx.date).toLocaleString('en-US')}</td>
-                      <td>
-                        {tx.type === 'company_transfer' && tx.company_code ? (
-                          <strong style={{ color: '#22d3ee' }}>{tx.company_code}</strong>
-                        ) : tx.bank_code ? (
-                          <strong style={{ color: 'var(--primary)' }}>{tx.bank_code}</strong>
-                        ) : (
-                          tx.rep_code || '—'
-                        )}
-                      </td>
-                      <td>
-                        {tx.type === 'company_transfer' ? (
-                          <div>
-                            <div>{tx.payment_method === 'cash' ? '💵 الخزينة المباشرة' : `🏦 ${tx.bank_name || 'البنك'}`} ➔ 🏢 {tx.company_name}</div>
-                          </div>
-                        ) : tx.type === 'bank_transfer' ? (
-                          <div>
-                            <div>🏦 {tx.bank_name || 'البنك المصدر'} ➔ 🏦 {tx.to_bank_name || 'البنك المستلم'}</div>
-                          </div>
-                        ) : tx.bank_name ? (
-                          <span>🏦 {tx.bank_name}</span>
-                        ) : (
-                          <div>
-                            <div style={{ fontWeight: 600 }}>{tx.rep_name || 'خزينة مباشرة'}</div>
-                            {tx.rep_name && (
-                              <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: '0.15rem' }}>
-                                {tx.agency_name && <span>🏢 {tx.agency_name}</span>}
-                                {tx.agency_name && tx.supervisor_name && <span> | </span>}
-                                {tx.supervisor_name && <span>👤 مشرف: {tx.supervisor_name}</span>}
-                              </div>
-                            )}
-                          </div>
-                        )}
-                      </td>
-                      <td>
-                        <span className={`badge badge-${tx.type}`}>
-                          {tx.type === 'deposit' ? '📥 توريد' : tx.type === 'withdrawal' ? (
-                            tx.withdrawal_sub_type === 'car' ? '🚗 سيارة' :
-                              tx.withdrawal_sub_type === 'car_gas' ? '⛽ سيارة (جاز)' :
-                                tx.withdrawal_sub_type === 'car_oil' ? '🛢️ سيارة (زيت)' :
-                                  tx.withdrawal_sub_type === 'car_other' ? '🔧 سيارة (أخرى)' :
-                                    tx.withdrawal_sub_type === 'salary' ? '💼 راتب' :
-                                      tx.withdrawal_sub_type === 'commission' ? '💰 عمولة' :
-                                        tx.withdrawal_sub_type === 'loan' ? '💸 سلفة' :
-                                          tx.withdrawal_sub_type === 'direct_rent' ? '🏢 إيجار' :
-                                            tx.withdrawal_sub_type === 'direct_operational' ? '🔧 تشغيل' :
-                                              tx.withdrawal_sub_type === 'direct_other' ? '📝 عامة أخرى' :
-                                                tx.withdrawal_sub_type === 'other' ? '📤 صرف عام' : '📤 صرف'
-                          ) : tx.type === 'company_transfer' ? '🏢 حوالة' : tx.type === 'bank_transfer' ? '🏦 تحويل بنكي' : '🔄 تسوية'}
-                        </span>
-                      </td>
-                      <td>
-                        {tx.status === 'pending' ? (
-                          <span style={{ padding: '0.2rem 0.5rem', borderRadius: '4px', fontSize: '0.8rem', background: 'var(--warning-bg)', color: 'var(--warning)', fontWeight: 'bold' }}>⏳ قيد المراجعة</span>
-                        ) : tx.status === 'rejected' ? (
-                          <span style={{ padding: '0.2rem 0.5rem', borderRadius: '4px', fontSize: '0.8rem', background: 'var(--danger-bg)', color: 'var(--danger)', fontWeight: 'bold' }}>❌ مرفوض</span>
-                        ) : tx.type === 'exchange' ? (
-                          <span style={{ padding: '0.2rem 0.5rem', borderRadius: '4px', fontSize: '0.8rem', background: 'rgba(139, 92, 246, 0.15)', color: '#c084fc', border: '1px solid rgba(139, 92, 246, 0.25)', fontWeight: 'bold' }}>🔄 تسوية فئات</span>
-                        ) : tx.type === 'company_transfer' ? (
-                          <span style={{ padding: '0.2rem 0.5rem', borderRadius: '4px', fontSize: '0.8rem', background: 'rgba(6,182,212,0.15)', color: '#22d3ee', border: '1px solid rgba(6,182,212,0.25)', fontWeight: 'bold' }}>🏢 تم التحويل</span>
-                        ) : tx.type === 'bank_transfer' ? (
-                          <span style={{ padding: '0.2rem 0.5rem', borderRadius: '4px', fontSize: '0.8rem', background: 'rgba(59,130,246,0.15)', color: '#60a5fa', border: '1px solid rgba(59,130,246,0.25)', fontWeight: 'bold' }}>🏦 تم التحويل بين البنوك</span>
-                        ) : tx.type === 'deposit' ? (
-                          <span style={{ padding: '0.2rem 0.5rem', borderRadius: '4px', fontSize: '0.8rem', background: 'var(--success-bg)', color: 'var(--success)', fontWeight: 'bold' }}>✔️ مكتمل - تم التوريد</span>
-                        ) : tx.status === 'approved' ? (
-                          <span style={{ padding: '0.2rem 0.5rem', borderRadius: '4px', fontSize: '0.8rem', background: 'rgba(124,58,237,0.15)', color: '#c4b5fd', border: '1px solid rgba(124,58,237,0.25)', fontWeight: 'bold' }}>✓ معتمد - بانتظار التسليم</span>
-                        ) : (
-                          <span style={{ padding: '0.2rem 0.5rem', borderRadius: '4px', fontSize: '0.8rem', background: 'var(--success-bg)', color: 'var(--success)', fontWeight: 'bold' }}>✔️ مكتمل - تم الصرف</span>
-                        )}
-                      </td>
-                      <td>
-                        <div style={{ fontWeight: 600 }}>{tx.creator_name || '—'}</div>
-                        {tx.approver_name && (
-                          <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: '0.15rem' }}>
-                            🔑 اعتماد: {tx.approver_name}
-                          </div>
-                        )}
-                      </td>
-                      <td>
-                        <span className={`amount-${tx.type}`} style={{ color: tx.type === 'bank_transfer' ? '#60a5fa' : '' }}>
-                          {(tx.type === 'withdrawal' || tx.type === 'company_transfer') ? '-' : ''}
-                          {Number(tx.amount).toLocaleString('en-US', { minimumFractionDigits: 2 })} ج.م
-                        </span>
-                      </td>
-                      <td>
-                        {tx.notes || 'لا يوجد'}
-                        {tx.type === 'exchange' ? (
-                          <div className="denoms-list-tag" title="تفاصيل فئات التبديل والتسوية">
-                            <span style={{ color: 'var(--success)', fontWeight: 'bold' }}>📥 استلام:</span> {[
-                              tx.denom_200 > 0 && <span key="inc-200" className="denom-pill">200×<span>{tx.denom_200}</span></span>,
-                              tx.denom_100 > 0 && <span key="inc-100" className="denom-pill">100×<span>{tx.denom_100}</span></span>,
-                              tx.denom_50 > 0 && <span key="inc-50" className="denom-pill">50×<span>{tx.denom_50}</span></span>,
-                              tx.denom_20 > 0 && <span key="inc-20" className="denom-pill">20×<span>{tx.denom_20}</span></span>,
-                              tx.denom_10 > 0 && <span key="inc-10" className="denom-pill">10×<span>{tx.denom_10}</span></span>,
-                              tx.denom_5 > 0 && <span key="inc-5" className="denom-pill">5×<span>{tx.denom_5}</span></span>,
-                              tx.denom_1 > 0 && <span key="inc-1" className="denom-pill">1×<span>{tx.denom_1}</span></span>
-                            ].filter(Boolean)}
-                            <span style={{ color: 'var(--danger)', fontWeight: 'bold', marginRight: '0.5rem' }}>📤 تسليم:</span> {[
-                              tx.denom_200 < 0 && <span key="out-200" className="denom-pill">200×<span>{Math.abs(tx.denom_200)}</span></span>,
-                              tx.denom_100 < 0 && <span key="out-100" className="denom-pill">100×<span>{Math.abs(tx.denom_100)}</span></span>,
-                              tx.denom_50 < 0 && <span key="out-50" className="denom-pill">50×<span>{Math.abs(tx.denom_50)}</span></span>,
-                              tx.denom_20 < 0 && <span key="out-20" className="denom-pill">20×<span>{Math.abs(tx.denom_20)}</span></span>,
-                              tx.denom_10 < 0 && <span key="out-10" className="denom-pill">10×<span>{Math.abs(tx.denom_10)}</span></span>,
-                              tx.denom_5 < 0 && <span key="out-5" className="denom-pill">5×<span>{Math.abs(tx.denom_5)}</span></span>,
-                              tx.denom_1 < 0 && <span key="out-1" className="denom-pill">1×<span>{Math.abs(tx.denom_1)}</span></span>
-                            ].filter(Boolean)}
-                          </div>
-                        ) : (
-                          (tx.denom_200 > 0 || tx.denom_100 > 0 || tx.denom_50 > 0 || tx.denom_20 > 0 || tx.denom_10 > 0 || tx.denom_5 > 0 || tx.denom_1 > 0) && (
-                            <div className="denoms-list-tag" title="تفاصيل فئات المبلغ النقدية">
-                              💵 الفئات: {[
-                                tx.denom_200 > 0 && <span key="200" className="denom-pill">200×<span>{tx.denom_200}</span></span>,
-                                tx.denom_100 > 0 && <span key="100" className="denom-pill">100×<span>{tx.denom_100}</span></span>,
-                                tx.denom_50 > 0 && <span key="50" className="denom-pill">50×<span>{tx.denom_50}</span></span>,
-                                tx.denom_20 > 0 && <span key="20" className="denom-pill">20×<span>{tx.denom_20}</span></span>,
-                                tx.denom_10 > 0 && <span key="10" className="denom-pill">10×<span>{tx.denom_10}</span></span>,
-                                tx.denom_5 > 0 && <span key="5" className="denom-pill">5×<span>{tx.denom_5}</span></span>,
-                                tx.denom_1 > 0 && <span key="1" className="denom-pill">1×<span>{tx.denom_1}</span></span>
-                              ].filter(Boolean)}
-                            </div>
-                          )
-                        )}
-                      </td>
-                      <td>
-                        <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
-                          {(tx.status === 'approved' || tx.status === 'disbursed' || tx.status === null) && (
-                            <button
-                              className="btn btn-secondary"
-                              style={{ padding: '0.4rem 0.8rem', fontSize: '0.8rem', backgroundColor: 'rgba(14,165,233,0.1)', color: 'var(--primary)', borderColor: 'rgba(14,165,233,0.25)' }}
-                              onClick={() => handlePrintReceipt(tx)}
-                            >
-                              🖨️ طباعة
-                            </button>
-                          )}
-                          {tx.status === 'pending_receipt' && tx.type === 'deposit' && (
-                            <button
-                              className="btn btn-primary"
-                              style={{ padding: '0.4rem 0.8rem', fontSize: '0.8rem', background: 'linear-gradient(135deg, var(--success), var(--success-hover))', boxShadow: 'none' }}
-                              onClick={async () => {
-                                if (window.confirm('هل تؤكد استلام هذا المبلغ نقداً وإضافته للخزينة ورصيد المندوب؟')) {
-                                  try {
-                                    const res = await fetch(`/api/transactions/${tx.id}/receive`, {
-                                      method: 'POST'
-                                    });
-                                    if (res.ok) {
-                                      loadDashboard();
-                                      loadTransactions();
-                                      loadCarExpenses();
-                                    } else {
-                                      const err = await res.json();
-                                      alert(err.error || 'حدث خطأ أثناء تأكيد الاستلام');
-                                    }
-                                  } catch (e) {
-                                    alert('تعذر الاتصال بالسيرفر');
-                                  }
-                                }
-                              }}
-                            >
-                              📥 تأكيد الاستلام
-                            </button>
-                          )}
-                          {tx.status === 'approved' && tx.type === 'withdrawal' && (
-                            <button
-                              className="btn btn-primary"
-                              style={{ padding: '0.4rem 0.8rem', fontSize: '0.8rem', background: 'linear-gradient(135deg, var(--success), var(--success-hover))', boxShadow: 'none' }}
-                              onClick={() => {
-                                setDisbursingTx(tx);
-                                setDisburseError('');
-                                setDisburseDenominations({ denom_200: 0, denom_100: 0, denom_50: 0, denom_20: 0, denom_10: 0, denom_5: 0, denom_1: 0 });
-                              }}
-                            >
-                              💵 إتمام الصرف
-                            </button>
-                          )}
-                          {currentUser.role === 'manager' && (
-                            <>
-                              <button
-                                className="btn btn-secondary"
-                                style={{ padding: '0.4rem 0.8rem', fontSize: '0.8rem' }}
-                                onClick={() => {
-                                  setEditingTx({
-                                    ...tx,
-                                    denominations: {
-                                      denom_200: tx.denom_200 || 0,
-                                      denom_100: tx.denom_100 || 0,
-                                      denom_50: tx.denom_50 || 0,
-                                      denom_20: tx.denom_20 || 0,
-                                      denom_10: tx.denom_10 || 0,
-                                      denom_5: tx.denom_5 || 0,
-                                      denom_1: tx.denom_1 || 0
-                                    }
-                                  });
-                                  setEditError('');
-                                  setEditSuccess('');
-                                }}
-                              >
-                                ✏️ تعديل
-                              </button>
-                              <button
-                                className="btn btn-secondary"
-                                style={{ padding: '0.4rem 0.8rem', fontSize: '0.8rem', backgroundColor: 'var(--danger-bg)', color: 'var(--danger)', borderColor: 'rgba(244, 63, 94, 0.2)' }}
-                                onClick={() => handleDeleteTransaction(tx.id)}
-                              >
-                                🗑️ حذف
-                              </button>
-                            </>
-                          )}
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* REPRESENTATIVES / EMPLOYEES TAB */}
-      {activeTab === 'reps' && (
-        <div className="grid-2col" style={{ gridTemplateColumns: currentUser.role === 'manager' ? '2fr 1fr' : '1fr' }}>
-          {/* Main list panel */}
-          <div className="panel" style={{ width: '100%' }}>
-            <div className="panel-header">
-              <h2 className="panel-title">👥 دليل الموظفين والمناديب</h2>
-            </div>
-
-            {/* Sub-tabs - only show when not in a detail view */}
-            {!selectedRepLedger && !selectedSupervisorReps && (
-              <div style={{ display: 'flex', gap: '0.4rem', marginBottom: '1.5rem', flexWrap: 'wrap', borderBottom: '1px solid var(--border-color)', paddingBottom: '1rem' }}>
-                {[
-                  { id: 'delegates', label: '🛍️ المناديب' },
-                  { id: 'supervisors', label: '👔 المشرفين' },
-                  { id: 'accountants', label: '💼 المحاسبين' },
-                  { id: 'admin', label: '👑 الإدارة' },
-                  { id: 'warehouse', label: '📦 المخازن' },
-                  { id: 'drivers', label: '🚚 السائقين' },
-                  { id: 'workers', label: '🔧 العمال' },
-                ].map(tab => (
-                  <button
-                    key={tab.id}
-                    className={`tab-btn ${repsSubTab === tab.id ? 'active' : ''}`}
-                    onClick={() => setRepsSubTab(tab.id)}
-                    style={{ padding: '0.4rem 0.9rem', fontSize: '0.8rem', whiteSpace: 'nowrap' }}
-                  >
-                    {tab.label}
-                  </button>
-                ))}
-              </div>
-            )}
-
-            {selectedRepLedger ? (
-              /* INDIVIDUAL REP LEDGER */
-              <div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.5rem', background: 'rgba(255,255,255,0.03)', padding: '1rem', borderRadius: '12px', border: '1px solid var(--border-color)', flexWrap: 'wrap', gap: '1rem' }}>
-                  <div>
-                    <h3 style={{ color: 'var(--primary)', fontWeight: 800 }}>{selectedRepLedger.representative.name}</h3>
-                    <p style={{ color: 'var(--text-secondary)', fontSize: '0.85rem' }}>
-                      كود الحساب: {selectedRepLedger.representative.code} | هاتف: {selectedRepLedger.representative.phone || 'غير مسجل'} | التوكيل: {selectedRepLedger.representative.agency_name ? `${selectedRepLedger.representative.agency_name} (${selectedRepLedger.representative.agency_code})` : 'بدون توكيل'}
-                    </p>
-                  </div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                    <button
-                      className={`btn ${repFilterPeriod === 'current_month' ? 'btn-primary' : 'btn-secondary'}`}
-                      style={{ padding: '0.35rem 0.75rem', fontSize: '0.8rem' }}
-                      onClick={() => {
-                        setRepFilterPeriod('current_month');
-                        handleViewLedger(selectedRepLedger.representative.id, 'current_month');
-                      }}
-                    >
-                      📅 الشهر الحالي
-                    </button>
-                    <button
-                      className={`btn ${repFilterPeriod === 'all' ? 'btn-primary' : 'btn-secondary'}`}
-                      style={{ padding: '0.35rem 0.75rem', fontSize: '0.8rem' }}
-                      onClick={() => {
-                        setRepFilterPeriod('all');
-                        handleViewLedger(selectedRepLedger.representative.id, 'all');
-                      }}
-                    >
-                      🌐 كل الفترات
-                    </button>
-                    <button className="btn btn-secondary" onClick={() => { setSelectedRepLedger(null); localStorage.removeItem('selectedRepLedgerId'); }} style={{ padding: '0.35rem 0.75rem', fontSize: '0.8rem' }}>العودة للقائمة ⬅</button>
-                  </div>
+          {/* REPRESENTATIVES / EMPLOYEES TAB */}
+          {activeTab === 'reps' && (
+            <div className="grid-2col" style={{ gridTemplateColumns: currentUser.role === 'manager' ? '2fr 1fr' : '1fr' }}>
+              {/* Main list panel */}
+              <div className="panel" style={{ width: '100%' }}>
+                <div className="panel-header">
+                  <h2 className="panel-title">👥 دليل الموظفين والمناديب</h2>
                 </div>
 
-                <div className="metrics-grid" style={{ gridTemplateColumns: 'repeat(5, 1fr)', gap: '1rem', marginBottom: '1.5rem' }}>
-                  <div className="metric-card deposits" style={{ padding: '1rem', background: 'rgba(16,185,129,0.05)', border: '1px solid rgba(16,185,129,0.2)' }}>
-                    <span className="metric-title" style={{ fontSize: '0.8rem', color: '#34d399' }}>📥 توريدات الخزينة (نقدي)</span>
-                    <span className="metric-value currency" style={{ fontSize: '1.2rem', color: '#10b981' }}>{(selectedRepLedger.summary.cashDeposits ?? 0).toLocaleString()} ج.م</span>
-                  </div>
-                  <div className="metric-card withdrawals" style={{ padding: '1rem', background: 'rgba(244,63,94,0.05)', border: '1px solid rgba(244,63,94,0.2)' }}>
-                    <span className="metric-title" style={{ fontSize: '0.8rem', color: '#fca5a5' }}>📤 إجمالي الصرف (نقدي)</span>
-                    <span className="metric-value currency" style={{ fontSize: '1.2rem', color: '#f43f5e' }}>{(selectedRepLedger.summary.totalWithdrawals ?? 0).toLocaleString()} ج.م</span>
-                  </div>
-                  <div className="metric-card balance" style={{ padding: '1rem', background: 'rgba(16,185,129,0.12)', border: '1px solid rgba(16,185,129,0.3)' }}>
-                    <span className="metric-title" style={{ fontSize: '0.8rem', color: '#34d399', fontWeight: 'bold' }}>💵 رصيد خزينة الحساب</span>
-                    <span className="metric-value currency" style={{ fontSize: '1.25rem', color: '#10b981', fontWeight: 800 }}>{(selectedRepLedger.summary.cashBalance ?? 0).toLocaleString()} ج.م</span>
-                  </div>
-                  <div className="metric-card deposits" style={{ padding: '1rem', background: 'rgba(124,58,237,0.05)', border: '1px solid rgba(124,58,237,0.2)' }}>
-                    <span className="metric-title" style={{ fontSize: '0.8rem', color: '#c4b5fd' }}>🏧 تحويلات كاش (بنك)</span>
-                    <span className="metric-value currency" style={{ fontSize: '1.2rem', color: '#a78bfa' }}>{(selectedRepLedger.summary.bankTransferDeposits ?? 0).toLocaleString()} ج.م</span>
-                  </div>
-                  <div className="metric-card balance" style={{ padding: '1rem', background: 'linear-gradient(135deg, rgba(16,185,129,0.1) 0%, rgba(124,58,237,0.1) 100%)', border: '1px solid rgba(255,255,255,0.15)' }}>
-                    <span className="metric-title" style={{ fontSize: '0.8rem', color: 'var(--text-primary)', fontWeight: 'bold' }}>📈 الرصيد الإجمالي</span>
-                    <span className="metric-value currency" style={{ fontSize: '1.25rem', color: 'var(--text-primary)', fontWeight: 900 }}>{(selectedRepLedger.summary.balance ?? 0).toLocaleString()} ج.م</span>
-                  </div>
-                </div>
-
-                <div className="table-container">
-                  {selectedRepLedger.transactions.length === 0 ? (
-                    <div className="no-data-msg">لم يسجل هذا الحساب أي عمليات مالية بعد.</div>
-                  ) : (
-                    <table>
-                      <thead>
-                        <tr>
-                          <th>التاريخ والوقت</th>
-                          <th>العملية</th>
-                          <th>المبلغ</th>
-                          <th>ملاحظات</th>
-                          <th>طباعة</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {selectedRepLedger.transactions.map((tx) => (
-                          <tr key={tx.id}>
-                            <td>{new Date(tx.date).toLocaleString('en-US')}</td>
-                            <td>
-                              <span className={`badge badge-${tx.type}`}>
-                                {tx.type === 'exchange' ? '🔄 تسوية فئات' : tx.type === 'deposit' ? '📥 توريد' : '📤 صرف'}
-                                {tx.type !== 'exchange' && (
-                                  tx.withdrawal_sub_type === 'car' ? ' - سيارة' :
-                                    tx.withdrawal_sub_type === 'car_gas' ? ' - سيارة (جاز)' :
-                                      tx.withdrawal_sub_type === 'car_oil' ? ' - سيارة (زيت)' :
-                                        tx.withdrawal_sub_type === 'car_other' ? ' - سيارة (مصاريف أخرى)' :
-                                          tx.withdrawal_sub_type === 'salary' ? ' - راتب' :
-                                            tx.withdrawal_sub_type === 'commission' ? ' - عمولة' :
-                                              tx.withdrawal_sub_type === 'loan' ? ' - سلفة' :
-                                                tx.withdrawal_sub_type === 'direct_rent' ? ' - إيجار' :
-                                                  tx.withdrawal_sub_type === 'direct_operational' ? ' - تشغيل' :
-                                                    tx.withdrawal_sub_type === 'direct_other' ? ' - عامة أخرى' :
-                                                      tx.withdrawal_sub_type === 'other' ? ' - صرف عام' : ''
-                                )}
-                              </span>
-                            </td>
-                            <td>
-                              <span className={`amount-${tx.type}`}>
-                                {tx.type === 'withdrawal' ? '-' : ''}
-                                {Number(tx.amount).toLocaleString('en-US', { minimumFractionDigits: 2 })} ج.م
-                              </span>
-                            </td>
-                            <td>
-                              {tx.notes || '—'}
-                              {tx.type === 'exchange' ? (
-                                <div className="denoms-list-tag" title="تفاصيل فئات التبديل والتسوية">
-                                  <span style={{ color: 'var(--success)', fontWeight: 'bold' }}>📥 استلام:</span> {[
-                                    tx.denom_200 > 0 && <span key="inc-200" className="denom-pill">200×<span>{tx.denom_200}</span></span>,
-                                    tx.denom_100 > 0 && <span key="inc-100" className="denom-pill">100×<span>{tx.denom_100}</span></span>,
-                                    tx.denom_50 > 0 && <span key="inc-50" className="denom-pill">50×<span>{tx.denom_50}</span></span>,
-                                    tx.denom_20 > 0 && <span key="inc-20" className="denom-pill">20×<span>{tx.denom_20}</span></span>,
-                                    tx.denom_10 > 0 && <span key="inc-10" className="denom-pill">10×<span>{tx.denom_10}</span></span>,
-                                    tx.denom_5 > 0 && <span key="inc-5" className="denom-pill">5×<span>{tx.denom_5}</span></span>,
-                                    tx.denom_1 > 0 && <span key="inc-1" className="denom-pill">1×<span>{tx.denom_1}</span></span>
-                                  ].filter(Boolean)}
-                                  <span style={{ color: 'var(--danger)', fontWeight: 'bold', marginRight: '0.5rem' }}>📤 تسليم:</span> {[
-                                    tx.denom_200 < 0 && <span key="out-200" className="denom-pill">200×<span>{Math.abs(tx.denom_200)}</span></span>,
-                                    tx.denom_100 < 0 && <span key="out-100" className="denom-pill">100×<span>{Math.abs(tx.denom_100)}</span></span>,
-                                    tx.denom_50 < 0 && <span key="out-50" className="denom-pill">50×<span>{Math.abs(tx.denom_50)}</span></span>,
-                                    tx.denom_20 < 0 && <span key="out-20" className="denom-pill">20×<span>{Math.abs(tx.denom_20)}</span></span>,
-                                    tx.denom_10 < 0 && <span key="out-10" className="denom-pill">10×<span>{Math.abs(tx.denom_10)}</span></span>,
-                                    tx.denom_5 < 0 && <span key="out-5" className="denom-pill">5×<span>{Math.abs(tx.denom_5)}</span></span>,
-                                    tx.denom_1 < 0 && <span key="out-1" className="denom-pill">1×<span>{Math.abs(tx.denom_1)}</span></span>
-                                  ].filter(Boolean)}
-                                </div>
-                              ) : (
-                                (tx.denom_200 > 0 || tx.denom_100 > 0 || tx.denom_50 > 0 || tx.denom_20 > 0 || tx.denom_10 > 0 || tx.denom_5 > 0 || tx.denom_1 > 0) && (
-                                  <div className="denoms-list-tag" title="تفاصيل فئات المبلغ النقدية">
-                                    💵 الفئات: {[
-                                      tx.denom_200 > 0 && <span key="200" className="denom-pill">200×<span>{tx.denom_200}</span></span>,
-                                      tx.denom_100 > 0 && <span key="100" className="denom-pill">100×<span>{tx.denom_100}</span></span>,
-                                      tx.denom_50 > 0 && <span key="50" className="denom-pill">50×<span>{tx.denom_50}</span></span>,
-                                      tx.denom_20 > 0 && <span key="20" className="denom-pill">20×<span>{tx.denom_20}</span></span>,
-                                      tx.denom_10 > 0 && <span key="10" className="denom-pill">10×<span>{tx.denom_10}</span></span>,
-                                      tx.denom_5 > 0 && <span key="5" className="denom-pill">5×<span>{tx.denom_5}</span></span>,
-                                      tx.denom_1 > 0 && <span key="1" className="denom-pill">1×<span>{tx.denom_1}</span></span>
-                                    ].filter(Boolean)}
-                                  </div>
-                                )
-                              )}
-                            </td>
-                            <td>
-                              <button
-                                className="btn btn-secondary"
-                                style={{ padding: '0.3rem 0.6rem', fontSize: '0.75rem', backgroundColor: 'rgba(14,165,233,0.08)', color: 'var(--primary)', borderColor: 'rgba(14,165,233,0.2)' }}
-                                onClick={() => handlePrintReceipt({
-                                  ...tx,
-                                  rep_name: selectedRepLedger.representative.name,
-                                  rep_code: selectedRepLedger.representative.code,
-                                  agency_name: selectedRepLedger.representative.agency_name
-                                })}
-                              >
-                                🖨️
-                              </button>
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  )}
-                </div>
-              </div>
-
-            ) : selectedSupervisorReps ? (
-              /* SUPERVISOR DETAIL VIEW */
-              <div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.5rem', background: 'rgba(255,255,255,0.03)', padding: '1rem', borderRadius: '12px', border: '1px solid var(--border-color)' }}>
-                  <div>
-                    <h3 style={{ color: 'var(--primary)', fontWeight: 800 }}>{selectedSupervisorReps.supervisor.name}</h3>
-                    <p style={{ color: 'var(--text-secondary)', fontSize: '0.85rem' }}>
-                      كود المشرف: {selectedSupervisorReps.supervisor.code} | عدد المناديب التابعين: {selectedSupervisorReps.representatives.length}
-                    </p>
-                  </div>
-                  <button className="btn btn-secondary" onClick={() => { setSelectedSupervisorReps(null); localStorage.removeItem('selectedSupervisorRepsId'); }}>العودة للقائمة ⬅</button>
-                </div>
-                <h4 style={{ marginBottom: '1rem', color: 'var(--text-primary)' }}>👤 المناديب التابعين للمشرف:</h4>
-                <div className="table-container">
-                  {selectedSupervisorReps.representatives.length === 0 ? (
-                    <div className="no-data-msg">لا يوجد مناديب مسجلين تحت إشراف هذا المشرف حالياً.</div>
-                  ) : (
-                    <table>
-                      <thead>
-                        <tr>
-                          <th>كود المندوب</th><th>اسم المندوب</th><th>التوكيل</th><th>النوع</th><th>الرصيد</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {selectedSupervisorReps.representatives.map(r => (
-                          <tr key={r.id}>
-                            <td><strong>{r.code}</strong></td>
-                            <td>{r.name}</td>
-                            <td>{r.agency_name ? `${r.agency_name} (${r.agency_code})` : '—'}</td>
-                            <td><span className={`badge badge-${r.type}`}>{r.type === 'wholesale' ? '💼 جملة' : '🛍️ تجزئة'}</span></td>
-                            <td>
-                              <span style={{ fontWeight: 800, color: Number(r.balance) >= 0 ? 'var(--success)' : 'var(--danger)' }}>
-                                {Number(r.balance).toLocaleString('en-US', { minimumFractionDigits: 2 })} ج.م
-                              </span>
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  )}
-                </div>
-              </div>
-
-            ) : (
-              /* SUB-TAB CONTENT */
-              <div>
-                {/* ── DELEGATES ── */}
-                {repsSubTab === 'delegates' && (
-                  <div>
-                    {reps.filter(r => r.classification === 'retail_rep' || r.classification === 'wholesale_rep' || !r.classification).length === 0 ? (
-                      <div className="no-data-msg">لا يوجد مناديب مسجلين بالنظام حالياً.</div>
-                    ) : (
-                      <>
-                        {repsByAgency.map(group => (
-                          <div className="panel" key={group.agency.id} style={{ marginBottom: '2rem', border: '1px solid rgba(255,255,255,0.06)' }}>
-                            <div className="panel-header" style={{ background: 'rgba(255,255,255,0.02)', padding: '0.8rem 1.2rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                              <h3 style={{ margin: 0, fontSize: '1.1rem', color: 'var(--primary)', fontWeight: 700 }}>
-                                🏢 {group.agency.name} <small style={{ color: 'var(--text-muted)', fontSize: '0.8rem', marginRight: '0.5rem' }}>({group.agency.code})</small>
-                              </h3>
-                              <span className="badge badge-retail" style={{ background: 'rgba(14,165,233,0.12)', color: 'var(--primary)' }}>{group.repsList.length} مندوب</span>
-                            </div>
-                            <div className="table-container" style={{ margin: 0, border: 'none', borderRadius: 0 }}>
-                              <table>
-                                <thead>
-                                  <tr>
-                                    <th>كود المندوب</th><th>الاسم</th><th>المشرف</th><th>الهاتف</th><th>التصنيف</th><th>الرصيد</th><th>الإجراءات</th>
-                                  </tr>
-                                </thead>
-                                <tbody>
-                                  {group.repsList.map(rep => (
-                                    <tr key={rep.id}>
-                                      <td><strong>{rep.code}</strong></td>
-                                      <td>{rep.name}</td>
-                                      <td>{rep.supervisor_name ? `${rep.supervisor_name} (${rep.supervisor_code})` : <em style={{ color: 'var(--text-secondary)' }}>لا يوجد</em>}</td>
-                                      <td>{rep.phone || '—'}</td>
-                                      <td><span className="badge" style={getClassificationBadgeStyle(rep.classification)}>{getClassificationLabel(rep.classification)}</span></td>
-                                      <td><span style={{ fontWeight: 800, color: Number(rep.balance) >= 0 ? 'var(--success)' : 'var(--danger)' }}>{Number(rep.balance).toLocaleString('en-US', { minimumFractionDigits: 2 })} ج.م</span></td>
-                                      <td>
-                                        <div style={{ display: 'flex', gap: '0.5rem' }}>
-                                          <button className="btn btn-secondary" style={{ padding: '0.4rem 0.8rem', fontSize: '0.8rem' }} onClick={() => handleViewLedger(rep.id)}>📂 كشف حساب</button>
-                                          {currentUser.role === 'manager' && (<>
-                                            <button className="btn btn-secondary" style={{ padding: '0.4rem 0.8rem', fontSize: '0.8rem', backgroundColor: 'rgba(234,179,8,0.1)', color: '#eab308', borderColor: 'rgba(234,179,8,0.2)' }} onClick={() => handleUpdateRepPassword(rep.id, rep.name)}>🔑</button>
-                                            <button className="btn btn-secondary" style={{ padding: '0.4rem 0.8rem', fontSize: '0.8rem', backgroundColor: 'var(--danger-bg)', color: 'var(--danger)', borderColor: 'rgba(244,63,94,0.2)' }} onClick={() => handleDeleteRep(rep.id, rep.name)}>🗑️</button>
-                                          </>)}
-                                        </div>
-                                      </td>
-                                    </tr>
-                                  ))}
-                                </tbody>
-                              </table>
-                            </div>
-                          </div>
-                        ))}
-                        {uncategorizedReps.filter(r => r.classification === 'retail_rep' || r.classification === 'wholesale_rep' || !r.classification).length > 0 && (
-                          <div className="panel" style={{ marginBottom: '2rem', border: '1px solid rgba(255,255,255,0.06)' }}>
-                            <div className="panel-header" style={{ background: 'rgba(255,255,255,0.02)', padding: '0.8rem 1.2rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                              <h3 style={{ margin: 0, fontSize: '1.1rem', color: 'var(--text-secondary)', fontWeight: 700 }}>👥 مناديب بدون توكيل</h3>
-                            </div>
-                            <div className="table-container" style={{ margin: 0, border: 'none', borderRadius: 0 }}>
-                              <table>
-                                <thead><tr><th>الكود</th><th>الاسم</th><th>الهاتف</th><th>الرصيد</th><th>الإجراءات</th></tr></thead>
-                                <tbody>
-                                  {uncategorizedReps.filter(r => r.classification === 'retail_rep' || r.classification === 'wholesale_rep' || !r.classification).map(rep => (
-                                    <tr key={rep.id}>
-                                      <td><strong>{rep.code}</strong></td><td>{rep.name}</td><td>{rep.phone || '—'}</td>
-                                      <td><span style={{ fontWeight: 800, color: Number(rep.balance) >= 0 ? 'var(--success)' : 'var(--danger)' }}>{Number(rep.balance).toLocaleString('en-US', { minimumFractionDigits: 2 })} ج.م</span></td>
-                                      <td>
-                                        <div style={{ display: 'flex', gap: '0.5rem' }}>
-                                          <button className="btn btn-secondary" style={{ padding: '0.4rem 0.8rem', fontSize: '0.8rem' }} onClick={() => handleViewLedger(rep.id)}>📂 كشف حساب</button>
-                                          {currentUser.role === 'manager' && (<>
-                                            <button className="btn btn-secondary" style={{ padding: '0.4rem 0.8rem', fontSize: '0.8rem', backgroundColor: 'rgba(234,179,8,0.1)', color: '#eab308', borderColor: 'rgba(234,179,8,0.2)' }} onClick={() => handleUpdateRepPassword(rep.id, rep.name)}>🔑</button>
-                                            <button className="btn btn-secondary" style={{ padding: '0.4rem 0.8rem', fontSize: '0.8rem', backgroundColor: 'var(--danger-bg)', color: 'var(--danger)', borderColor: 'rgba(244,63,94,0.2)' }} onClick={() => handleDeleteRep(rep.id, rep.name)}>🗑️</button>
-                                          </>)}
-                                        </div>
-                                      </td>
-                                    </tr>
-                                  ))}
-                                </tbody>
-                              </table>
-                            </div>
-                          </div>
-                        )}
-                      </>
-                    )}
+                {/* Sub-tabs - only show when not in a detail view */}
+                {!selectedRepLedger && !selectedSupervisorReps && (
+                  <div style={{ display: 'flex', gap: '0.4rem', marginBottom: '1.5rem', flexWrap: 'wrap', borderBottom: '1px solid var(--border-color)', paddingBottom: '1rem' }}>
+                    {[
+                      { id: 'delegates', label: '🛍️ المناديب' },
+                      { id: 'supervisors', label: '👔 المشرفين' },
+                      { id: 'accountants', label: '💼 المحاسبين' },
+                      { id: 'admin', label: '👑 الإدارة' },
+                      { id: 'warehouse', label: '📦 المخازن' },
+                      { id: 'drivers', label: '🚚 السائقين' },
+                      { id: 'workers', label: '🔧 العمال' },
+                    ].map(tab => (
+                      <button
+                        key={tab.id}
+                        className={`tab-btn ${repsSubTab === tab.id ? 'active' : ''}`}
+                        onClick={() => setRepsSubTab(tab.id)}
+                        style={{ padding: '0.4rem 0.9rem', fontSize: '0.8rem', whiteSpace: 'nowrap' }}
+                      >
+                        {tab.label}
+                      </button>
+                    ))}
                   </div>
                 )}
 
-                {/* ── SUPERVISORS ── */}
-                {repsSubTab === 'supervisors' && (
+                {selectedRepLedger ? (
+                  /* INDIVIDUAL REP LEDGER */
                   <div>
-                    <h4 style={{ marginBottom: '1rem', color: 'var(--primary)', fontWeight: 700 }}>📋 الهيكل الإشرافي</h4>
-                    <div className="table-container" style={{ marginBottom: '2rem' }}>
-                      {supervisors.length === 0 ? (
-                        <div className="no-data-msg">لا يوجد مشرفين مسجلين بالنظام حالياً.</div>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.5rem', background: 'rgba(255,255,255,0.03)', padding: '1rem', borderRadius: '12px', border: '1px solid var(--border-color)', flexWrap: 'wrap', gap: '1rem' }}>
+                      <div>
+                        <h3 style={{ color: 'var(--primary)', fontWeight: 800 }}>{selectedRepLedger.representative.name}</h3>
+                        <p style={{ color: 'var(--text-secondary)', fontSize: '0.85rem' }}>
+                          كود الحساب: {selectedRepLedger.representative.code} | هاتف: {selectedRepLedger.representative.phone || 'غير مسجل'} | التوكيل: {selectedRepLedger.representative.agency_name ? `${selectedRepLedger.representative.agency_name} (${selectedRepLedger.representative.agency_code})` : 'بدون توكيل'}
+                        </p>
+                      </div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                        <button
+                          className={`btn ${repFilterPeriod === 'current_month' ? 'btn-primary' : 'btn-secondary'}`}
+                          style={{ padding: '0.35rem 0.75rem', fontSize: '0.8rem' }}
+                          onClick={() => {
+                            setRepFilterPeriod('current_month');
+                            handleViewLedger(selectedRepLedger.representative.id, 'current_month');
+                          }}
+                        >
+                          📅 الشهر الحالي
+                        </button>
+                        <button
+                          className={`btn ${repFilterPeriod === 'all' ? 'btn-primary' : 'btn-secondary'}`}
+                          style={{ padding: '0.35rem 0.75rem', fontSize: '0.8rem' }}
+                          onClick={() => {
+                            setRepFilterPeriod('all');
+                            handleViewLedger(selectedRepLedger.representative.id, 'all');
+                          }}
+                        >
+                          🌐 كل الفترات
+                        </button>
+                        <button className="btn btn-secondary" onClick={() => { setSelectedRepLedger(null); localStorage.removeItem('selectedRepLedgerId'); }} style={{ padding: '0.35rem 0.75rem', fontSize: '0.8rem' }}>العودة للقائمة ⬅</button>
+                      </div>
+                    </div>
+
+                    <div className="metrics-grid" style={{ gridTemplateColumns: 'repeat(5, 1fr)', gap: '1rem', marginBottom: '1.5rem' }}>
+                      <div className="metric-card deposits" style={{ padding: '1rem', background: 'rgba(16,185,129,0.05)', border: '1px solid rgba(16,185,129,0.2)' }}>
+                        <span className="metric-title" style={{ fontSize: '0.8rem', color: '#34d399' }}>📥 توريدات الخزينة (نقدي)</span>
+                        <span className="metric-value currency" style={{ fontSize: '1.2rem', color: '#10b981' }}>{(selectedRepLedger.summary.cashDeposits ?? 0).toLocaleString()} ج.م</span>
+                      </div>
+                      <div className="metric-card withdrawals" style={{ padding: '1rem', background: 'rgba(244,63,94,0.05)', border: '1px solid rgba(244,63,94,0.2)' }}>
+                        <span className="metric-title" style={{ fontSize: '0.8rem', color: '#fca5a5' }}>📤 إجمالي الصرف (نقدي)</span>
+                        <span className="metric-value currency" style={{ fontSize: '1.2rem', color: '#f43f5e' }}>{(selectedRepLedger.summary.totalWithdrawals ?? 0).toLocaleString()} ج.م</span>
+                      </div>
+                      <div className="metric-card balance" style={{ padding: '1rem', background: 'rgba(16,185,129,0.12)', border: '1px solid rgba(16,185,129,0.3)' }}>
+                        <span className="metric-title" style={{ fontSize: '0.8rem', color: '#34d399', fontWeight: 'bold' }}>💵 رصيد خزينة الحساب</span>
+                        <span className="metric-value currency" style={{ fontSize: '1.25rem', color: '#10b981', fontWeight: 800 }}>{(selectedRepLedger.summary.cashBalance ?? 0).toLocaleString()} ج.م</span>
+                      </div>
+                      <div className="metric-card deposits" style={{ padding: '1rem', background: 'rgba(124,58,237,0.05)', border: '1px solid rgba(124,58,237,0.2)' }}>
+                        <span className="metric-title" style={{ fontSize: '0.8rem', color: '#c4b5fd' }}>🏧 تحويلات كاش (بنك)</span>
+                        <span className="metric-value currency" style={{ fontSize: '1.2rem', color: '#a78bfa' }}>{(selectedRepLedger.summary.bankTransferDeposits ?? 0).toLocaleString()} ج.م</span>
+                      </div>
+                      <div className="metric-card balance" style={{ padding: '1rem', background: 'linear-gradient(135deg, rgba(16,185,129,0.1) 0%, rgba(124,58,237,0.1) 100%)', border: '1px solid rgba(255,255,255,0.15)' }}>
+                        <span className="metric-title" style={{ fontSize: '0.8rem', color: 'var(--text-primary)', fontWeight: 'bold' }}>📈 الرصيد الإجمالي</span>
+                        <span className="metric-value currency" style={{ fontSize: '1.25rem', color: 'var(--text-primary)', fontWeight: 900 }}>{(selectedRepLedger.summary.balance ?? 0).toLocaleString()} ج.م</span>
+                      </div>
+                    </div>
+
+                    <div className="table-container">
+                      {selectedRepLedger.transactions.length === 0 ? (
+                        <div className="no-data-msg">لم يسجل هذا الحساب أي عمليات مالية بعد.</div>
                       ) : (
                         <table>
-                          <thead><tr><th>الكود</th><th>الاسم</th><th>عدد المناديب</th><th>الإجراءات</th></tr></thead>
+                          <thead>
+                            <tr>
+                              <th>التاريخ والوقت</th>
+                              <th>العملية</th>
+                              <th>المبلغ</th>
+                              <th>ملاحظات</th>
+                              <th>طباعة</th>
+                            </tr>
+                          </thead>
                           <tbody>
-                            {supervisors.map(sup => (
-                              <tr key={sup.id}>
-                                <td><strong>{sup.code}</strong></td>
-                                <td>{sup.name}</td>
-                                <td><span className="badge badge-retail" style={{ backgroundColor: 'rgba(255,255,255,0.08)', color: 'var(--text-primary)' }}>{sup.reps_count} مندوب</span></td>
+                            {selectedRepLedger.transactions.map((tx) => (
+                              <tr key={tx.id}>
+                                <td>{new Date(tx.date).toLocaleString('en-US')}</td>
                                 <td>
-                                  <div style={{ display: 'flex', gap: '0.5rem' }}>
-                                    <button className="btn btn-secondary" style={{ padding: '0.4rem 0.8rem', fontSize: '0.8rem' }} onClick={() => handleViewSupervisorReps(sup.id)}>👥 عرض المناديب</button>
-                                    {currentUser.role === 'manager' && (
-                                      <button className="btn btn-secondary" style={{ padding: '0.4rem 0.8rem', fontSize: '0.8rem', backgroundColor: 'var(--danger-bg)', color: 'var(--danger)', borderColor: 'rgba(244,63,94,0.2)' }} onClick={() => handleDeleteSupervisor(sup.id, sup.name)}>🗑️ حذف</button>
+                                  <span className={`badge badge-${tx.type}`}>
+                                    {tx.type === 'exchange' ? '🔄 تسوية فئات' : tx.type === 'deposit' ? '📥 توريد' : '📤 صرف'}
+                                    {tx.type !== 'exchange' && (
+                                      tx.withdrawal_sub_type === 'car' ? ' - سيارة' :
+                                        tx.withdrawal_sub_type === 'car_gas' ? ' - سيارة (جاز)' :
+                                          tx.withdrawal_sub_type === 'car_oil' ? ' - سيارة (زيت)' :
+                                            tx.withdrawal_sub_type === 'car_other' ? ' - سيارة (مصاريف أخرى)' :
+                                              tx.withdrawal_sub_type === 'salary' ? ' - راتب' :
+                                                tx.withdrawal_sub_type === 'commission' ? ' - عمولة' :
+                                                  tx.withdrawal_sub_type === 'loan' ? ' - سلفة' :
+                                                    tx.withdrawal_sub_type === 'direct_rent' ? ' - إيجار' :
+                                                      tx.withdrawal_sub_type === 'direct_operational' ? ' - تشغيل' :
+                                                        tx.withdrawal_sub_type === 'direct_other' ? ' - عامة أخرى' :
+                                                          tx.withdrawal_sub_type === 'other' ? ' - صرف عام' : ''
                                     )}
-                                  </div>
+                                  </span>
+                                </td>
+                                <td>
+                                  <span className={`amount-${tx.type}`}>
+                                    {tx.type === 'withdrawal' ? '-' : ''}
+                                    {Number(tx.amount).toLocaleString('en-US', { minimumFractionDigits: 2 })} ج.م
+                                  </span>
+                                </td>
+                                <td>
+                                  {tx.notes || '—'}
+                                  {tx.type === 'exchange' ? (
+                                    <div className="denoms-list-tag" title="تفاصيل فئات التبديل والتسوية">
+                                      <span style={{ color: 'var(--success)', fontWeight: 'bold' }}>📥 استلام:</span> {[
+                                        tx.denom_200 > 0 && <span key="inc-200" className="denom-pill">200×<span>{tx.denom_200}</span></span>,
+                                        tx.denom_100 > 0 && <span key="inc-100" className="denom-pill">100×<span>{tx.denom_100}</span></span>,
+                                        tx.denom_50 > 0 && <span key="inc-50" className="denom-pill">50×<span>{tx.denom_50}</span></span>,
+                                        tx.denom_20 > 0 && <span key="inc-20" className="denom-pill">20×<span>{tx.denom_20}</span></span>,
+                                        tx.denom_10 > 0 && <span key="inc-10" className="denom-pill">10×<span>{tx.denom_10}</span></span>,
+                                        tx.denom_5 > 0 && <span key="inc-5" className="denom-pill">5×<span>{tx.denom_5}</span></span>,
+                                        tx.denom_1 > 0 && <span key="inc-1" className="denom-pill">1×<span>{tx.denom_1}</span></span>
+                                      ].filter(Boolean)}
+                                      <span style={{ color: 'var(--danger)', fontWeight: 'bold', marginRight: '0.5rem' }}>📤 تسليم:</span> {[
+                                        tx.denom_200 < 0 && <span key="out-200" className="denom-pill">200×<span>{Math.abs(tx.denom_200)}</span></span>,
+                                        tx.denom_100 < 0 && <span key="out-100" className="denom-pill">100×<span>{Math.abs(tx.denom_100)}</span></span>,
+                                        tx.denom_50 < 0 && <span key="out-50" className="denom-pill">50×<span>{Math.abs(tx.denom_50)}</span></span>,
+                                        tx.denom_20 < 0 && <span key="out-20" className="denom-pill">20×<span>{Math.abs(tx.denom_20)}</span></span>,
+                                        tx.denom_10 < 0 && <span key="out-10" className="denom-pill">10×<span>{Math.abs(tx.denom_10)}</span></span>,
+                                        tx.denom_5 < 0 && <span key="out-5" className="denom-pill">5×<span>{Math.abs(tx.denom_5)}</span></span>,
+                                        tx.denom_1 < 0 && <span key="out-1" className="denom-pill">1×<span>{Math.abs(tx.denom_1)}</span></span>
+                                      ].filter(Boolean)}
+                                    </div>
+                                  ) : (
+                                    (tx.denom_200 > 0 || tx.denom_100 > 0 || tx.denom_50 > 0 || tx.denom_20 > 0 || tx.denom_10 > 0 || tx.denom_5 > 0 || tx.denom_1 > 0) && (
+                                      <div className="denoms-list-tag" title="تفاصيل فئات المبلغ النقدية">
+                                        💵 الفئات: {[
+                                          tx.denom_200 > 0 && <span key="200" className="denom-pill">200×<span>{tx.denom_200}</span></span>,
+                                          tx.denom_100 > 0 && <span key="100" className="denom-pill">100×<span>{tx.denom_100}</span></span>,
+                                          tx.denom_50 > 0 && <span key="50" className="denom-pill">50×<span>{tx.denom_50}</span></span>,
+                                          tx.denom_20 > 0 && <span key="20" className="denom-pill">20×<span>{tx.denom_20}</span></span>,
+                                          tx.denom_10 > 0 && <span key="10" className="denom-pill">10×<span>{tx.denom_10}</span></span>,
+                                          tx.denom_5 > 0 && <span key="5" className="denom-pill">5×<span>{tx.denom_5}</span></span>,
+                                          tx.denom_1 > 0 && <span key="1" className="denom-pill">1×<span>{tx.denom_1}</span></span>
+                                        ].filter(Boolean)}
+                                      </div>
+                                    )
+                                  )}
+                                </td>
+                                <td>
+                                  <button
+                                    className="btn btn-secondary"
+                                    style={{ padding: '0.3rem 0.6rem', fontSize: '0.75rem', backgroundColor: 'rgba(14,165,233,0.08)', color: 'var(--primary)', borderColor: 'rgba(14,165,233,0.2)' }}
+                                    onClick={() => handlePrintReceipt({
+                                      ...tx,
+                                      rep_name: selectedRepLedger.representative.name,
+                                      rep_code: selectedRepLedger.representative.code,
+                                      agency_name: selectedRepLedger.representative.agency_name
+                                    })}
+                                  >
+                                    🖨️
+                                  </button>
                                 </td>
                               </tr>
                             ))}
@@ -4766,452 +4639,611 @@ ${tx.notes ? `<div class="notes-box"><strong>ملاحظات:</strong>${tx.notes}
                         </table>
                       )}
                     </div>
-                    <h4 style={{ marginBottom: '1rem', color: 'var(--primary)', fontWeight: 700 }}>💵 الحسابات المالية للمشرفين</h4>
-                    {renderClassTable('supervisor_staff', 'مشرفين')}
                   </div>
-                )}
 
-                {/* ── OTHER CLASSIFICATIONS ── */}
-                {repsSubTab === 'accountants' && renderClassTable('accountant_staff', 'محاسبين')}
-                {repsSubTab === 'admin' && renderClassTable('admin_staff', 'موظفي الإدارة')}
-                {repsSubTab === 'warehouse' && renderClassTable('warehouse_staff', 'أمناء/عمال المخازن')}
-                {repsSubTab === 'drivers' && renderClassTable('driver', 'سائقين')}
-                {repsSubTab === 'workers' && renderClassTable('worker', 'عمال')}
-              </div>
-            )}
-          </div>
+                ) : selectedSupervisorReps ? (
+                  /* SUPERVISOR DETAIL VIEW */
+                  <div>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.5rem', background: 'rgba(255,255,255,0.03)', padding: '1rem', borderRadius: '12px', border: '1px solid var(--border-color)' }}>
+                      <div>
+                        <h3 style={{ color: 'var(--primary)', fontWeight: 800 }}>{selectedSupervisorReps.supervisor.name}</h3>
+                        <p style={{ color: 'var(--text-secondary)', fontSize: '0.85rem' }}>
+                          كود المشرف: {selectedSupervisorReps.supervisor.code} | عدد المناديب التابعين: {selectedSupervisorReps.representatives.length}
+                        </p>
+                      </div>
+                      <button className="btn btn-secondary" onClick={() => { setSelectedSupervisorReps(null); localStorage.removeItem('selectedSupervisorRepsId'); }}>العودة للقائمة ⬅</button>
+                    </div>
+                    <h4 style={{ marginBottom: '1rem', color: 'var(--text-primary)' }}>👤 المناديب التابعين للمشرف:</h4>
+                    <div className="table-container">
+                      {selectedSupervisorReps.representatives.length === 0 ? (
+                        <div className="no-data-msg">لا يوجد مناديب مسجلين تحت إشراف هذا المشرف حالياً.</div>
+                      ) : (
+                        <table>
+                          <thead>
+                            <tr>
+                              <th>كود المندوب</th><th>اسم المندوب</th><th>التوكيل</th><th>النوع</th><th>الرصيد</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {selectedSupervisorReps.representatives.map(r => (
+                              <tr key={r.id}>
+                                <td><strong>{r.code}</strong></td>
+                                <td>{r.name}</td>
+                                <td>{r.agency_name ? `${r.agency_name} (${r.agency_code})` : '—'}</td>
+                                <td><span className={`badge badge-${r.type}`}>{r.type === 'wholesale' ? '💼 جملة' : '🛍️ تجزئة'}</span></td>
+                                <td>
+                                  <span style={{ fontWeight: 800, color: Number(r.balance) >= 0 ? 'var(--success)' : 'var(--danger)' }}>
+                                    {Number(r.balance).toLocaleString('en-US', { minimumFractionDigits: 2 })} ج.م
+                                  </span>
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      )}
+                    </div>
+                  </div>
 
-          {/* Right panel: Add Supervisor (supervisors tab) or Add Rep/Employee (other tabs) */}
-          {currentUser.role === 'manager' && (
-            <div>
-              {repsSubTab === 'supervisors' && !selectedRepLedger && !selectedSupervisorReps ? (
-                <div className="panel">
-                  <div className="panel-header">
-                    <h2 className="panel-title">➕ إضافة مشرف جديد</h2>
-                  </div>
-                  {supervisorError && <div className="alert alert-error">⚠️ {supervisorError}</div>}
-                  {supervisorSuccess && <div className="alert alert-success">✔️ {supervisorSuccess}</div>}
-                  <form onSubmit={handleAddSupervisor}>
-                    <div className="form-group" style={{ marginBottom: '1rem' }}>
-                      <label>كود المشرف <span style={{ color: 'var(--danger)' }}>*</span></label>
-                      <input type="text" value={newSupervisor.code} readOnly disabled style={{ background: 'rgba(255,255,255,0.05)', cursor: 'not-allowed' }} />
-                    </div>
-                    <div className="form-group" style={{ marginBottom: '1.5rem' }}>
-                      <label>اسم المشرف بالكامل <span style={{ color: 'var(--danger)' }}>*</span></label>
-                      <input type="text" placeholder="مثال: أحمد عبد الله محمد" value={newSupervisor.name} onChange={(e) => setNewSupervisor({ ...newSupervisor, name: e.target.value })} required />
-                    </div>
-                    <button type="submit" className="btn btn-primary" style={{ width: '100%' }}>حفظ المشرف الجديد</button>
-                  </form>
-                </div>
-              ) : (
-                <div className="panel">
-                  <div className="panel-header">
-                    <h2 className="panel-title">➕ إضافة موظف / مندوب جديد</h2>
-                  </div>
-                  {repError && <div className="alert alert-error">⚠️ {repError}</div>}
-                  {repSuccess && <div className="alert alert-success">✔️ {repSuccess}</div>}
-                  <form onSubmit={handleAddRep}>
-                    <div className="form-group" style={{ marginBottom: '1rem' }}>
-                      <label>كود الحساب <span style={{ color: 'var(--danger)' }}>*</span></label>
-                      <input type="text" value={newRep.code} readOnly disabled style={{ background: 'rgba(255,255,255,0.05)', cursor: 'not-allowed' }} />
-                    </div>
-                    <div className="form-group" style={{ marginBottom: '1rem' }}>
-                      <label>تصنيف الحساب الوظيفي <span style={{ color: 'var(--danger)' }}>*</span></label>
-                      <select
-                        value={newRep.classification || 'retail_rep'}
-                        onChange={(e) => {
-                          const cls = e.target.value;
-                          const isRep = (cls === 'retail_rep' || cls === 'wholesale_rep');
-                          const canAgency = isRep || cls === 'driver';
-                          setNewRep({ ...newRep, classification: cls, type: cls === 'wholesale_rep' ? 'wholesale' : 'retail', agency_id: canAgency ? newRep.agency_id : '', supervisor_id: isRep ? newRep.supervisor_id : '', password: isRep ? newRep.password : '' });
-                        }}
-                        required
-                      >
-                        <option value="retail_rep">🛍️ مندوب تجزئة</option>
-                        <option value="wholesale_rep">💼 مندوب جملة</option>
-                        <option value="supervisor_staff">👔 مشرف</option>
-                        <option value="accountant_staff">💼 محاسب</option>
-                        <option value="admin_staff">👑 موظف إداري</option>
-                        <option value="warehouse_staff">📦 أمين/عامل مخزن</option>
-                        <option value="driver">🚚 سائق</option>
-                        <option value="worker">🔧 عامل</option>
-                      </select>
-                    </div>
-                    <div className="form-group" style={{ marginBottom: '1rem' }}>
-                      <label>الاسم بالكامل <span style={{ color: 'var(--danger)' }}>*</span></label>
-                      <input type="text" placeholder="مثال: محمد السيد أحمد" value={newRep.name} onChange={(e) => setNewRep({ ...newRep, name: e.target.value })} required />
-                    </div>
-                    {(newRep.classification === 'retail_rep' || newRep.classification === 'wholesale_rep' || newRep.classification === 'driver') && (
-                      <div className="form-group" style={{ marginBottom: '1rem' }}>
-                        <label>
-                          {newRep.classification === 'driver' ? 'التوكيل التابع له السائق' : 'التوكيل التابع له المندوب'}
-                          {(newRep.classification === 'retail_rep' || newRep.classification === 'wholesale_rep') && <span style={{ color: 'var(--danger)' }}> *</span>}
-                        </label>
-                        <select
-                          value={newRep.agency_id}
-                          onChange={(e) => setNewRep({ ...newRep, agency_id: e.target.value })}
-                          required={newRep.classification === 'retail_rep' || newRep.classification === 'wholesale_rep'}
-                        >
-                          <option value="">اختر التوكيل{newRep.classification === 'driver' ? ' (اختياري)...' : '...'}</option>
-                          {agencies.map(a => <option key={a.id} value={a.id}>{a.name} ({a.code})</option>)}
-                        </select>
+                ) : (
+                  /* SUB-TAB CONTENT */
+                  <div>
+                    {/* ── DELEGATES ── */}
+                    {repsSubTab === 'delegates' && (
+                      <div>
+                        {reps.filter(r => r.classification === 'retail_rep' || r.classification === 'wholesale_rep' || !r.classification).length === 0 ? (
+                          <div className="no-data-msg">لا يوجد مناديب مسجلين بالنظام حالياً.</div>
+                        ) : (
+                          <>
+                            {repsByAgency.map(group => (
+                              <div className="panel" key={group.agency.id} style={{ marginBottom: '2rem', border: '1px solid rgba(255,255,255,0.06)' }}>
+                                <div className="panel-header" style={{ background: 'rgba(255,255,255,0.02)', padding: '0.8rem 1.2rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                                  <h3 style={{ margin: 0, fontSize: '1.1rem', color: 'var(--primary)', fontWeight: 700 }}>
+                                    🏢 {group.agency.name} <small style={{ color: 'var(--text-muted)', fontSize: '0.8rem', marginRight: '0.5rem' }}>({group.agency.code})</small>
+                                  </h3>
+                                  <span className="badge badge-retail" style={{ background: 'rgba(14,165,233,0.12)', color: 'var(--primary)' }}>{group.repsList.length} مندوب</span>
+                                </div>
+                                <div className="table-container" style={{ margin: 0, border: 'none', borderRadius: 0 }}>
+                                  <table>
+                                    <thead>
+                                      <tr>
+                                        <th>كود المندوب</th><th>الاسم</th><th>المشرف</th><th>الهاتف</th><th>التصنيف</th><th>الرصيد</th><th>الإجراءات</th>
+                                      </tr>
+                                    </thead>
+                                    <tbody>
+                                      {group.repsList.map(rep => (
+                                        <tr key={rep.id}>
+                                          <td><strong>{rep.code}</strong></td>
+                                          <td>{rep.name}</td>
+                                          <td>{rep.supervisor_name ? `${rep.supervisor_name} (${rep.supervisor_code})` : <em style={{ color: 'var(--text-secondary)' }}>لا يوجد</em>}</td>
+                                          <td>{rep.phone || '—'}</td>
+                                          <td><span className="badge" style={getClassificationBadgeStyle(rep.classification)}>{getClassificationLabel(rep.classification)}</span></td>
+                                          <td><span style={{ fontWeight: 800, color: Number(rep.balance) >= 0 ? 'var(--success)' : 'var(--danger)' }}>{Number(rep.balance).toLocaleString('en-US', { minimumFractionDigits: 2 })} ج.م</span></td>
+                                          <td>
+                                            <div style={{ display: 'flex', gap: '0.5rem' }}>
+                                              <button className="btn btn-secondary" style={{ padding: '0.4rem 0.8rem', fontSize: '0.8rem' }} onClick={() => handleViewLedger(rep.id)}>📂 كشف حساب</button>
+                                              {currentUser.role === 'manager' && (<>
+                                                <button className="btn btn-secondary" style={{ padding: '0.4rem 0.8rem', fontSize: '0.8rem', backgroundColor: 'rgba(234,179,8,0.1)', color: '#eab308', borderColor: 'rgba(234,179,8,0.2)' }} onClick={() => handleUpdateRepPassword(rep.id, rep.name)}>🔑</button>
+                                                <button className="btn btn-secondary" style={{ padding: '0.4rem 0.8rem', fontSize: '0.8rem', backgroundColor: 'var(--danger-bg)', color: 'var(--danger)', borderColor: 'rgba(244,63,94,0.2)' }} onClick={() => handleDeleteRep(rep.id, rep.name)}>🗑️</button>
+                                              </>)}
+                                            </div>
+                                          </td>
+                                        </tr>
+                                      ))}
+                                    </tbody>
+                                  </table>
+                                </div>
+                              </div>
+                            ))}
+                            {uncategorizedReps.filter(r => r.classification === 'retail_rep' || r.classification === 'wholesale_rep' || !r.classification).length > 0 && (
+                              <div className="panel" style={{ marginBottom: '2rem', border: '1px solid rgba(255,255,255,0.06)' }}>
+                                <div className="panel-header" style={{ background: 'rgba(255,255,255,0.02)', padding: '0.8rem 1.2rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                                  <h3 style={{ margin: 0, fontSize: '1.1rem', color: 'var(--text-secondary)', fontWeight: 700 }}>👥 مناديب بدون توكيل</h3>
+                                </div>
+                                <div className="table-container" style={{ margin: 0, border: 'none', borderRadius: 0 }}>
+                                  <table>
+                                    <thead><tr><th>الكود</th><th>الاسم</th><th>الهاتف</th><th>الرصيد</th><th>الإجراءات</th></tr></thead>
+                                    <tbody>
+                                      {uncategorizedReps.filter(r => r.classification === 'retail_rep' || r.classification === 'wholesale_rep' || !r.classification).map(rep => (
+                                        <tr key={rep.id}>
+                                          <td><strong>{rep.code}</strong></td><td>{rep.name}</td><td>{rep.phone || '—'}</td>
+                                          <td><span style={{ fontWeight: 800, color: Number(rep.balance) >= 0 ? 'var(--success)' : 'var(--danger)' }}>{Number(rep.balance).toLocaleString('en-US', { minimumFractionDigits: 2 })} ج.م</span></td>
+                                          <td>
+                                            <div style={{ display: 'flex', gap: '0.5rem' }}>
+                                              <button className="btn btn-secondary" style={{ padding: '0.4rem 0.8rem', fontSize: '0.8rem' }} onClick={() => handleViewLedger(rep.id)}>📂 كشف حساب</button>
+                                              {currentUser.role === 'manager' && (<>
+                                                <button className="btn btn-secondary" style={{ padding: '0.4rem 0.8rem', fontSize: '0.8rem', backgroundColor: 'rgba(234,179,8,0.1)', color: '#eab308', borderColor: 'rgba(234,179,8,0.2)' }} onClick={() => handleUpdateRepPassword(rep.id, rep.name)}>🔑</button>
+                                                <button className="btn btn-secondary" style={{ padding: '0.4rem 0.8rem', fontSize: '0.8rem', backgroundColor: 'var(--danger-bg)', color: 'var(--danger)', borderColor: 'rgba(244,63,94,0.2)' }} onClick={() => handleDeleteRep(rep.id, rep.name)}>🗑️</button>
+                                              </>)}
+                                            </div>
+                                          </td>
+                                        </tr>
+                                      ))}
+                                    </tbody>
+                                  </table>
+                                </div>
+                              </div>
+                            )}
+                          </>
+                        )}
                       </div>
                     )}
-                    {(newRep.classification === 'retail_rep' || newRep.classification === 'wholesale_rep') && (
-                      <>
+
+                    {/* ── SUPERVISORS ── */}
+                    {repsSubTab === 'supervisors' && (
+                      <div>
+                        <h4 style={{ marginBottom: '1rem', color: 'var(--primary)', fontWeight: 700 }}>📋 الهيكل الإشرافي</h4>
+                        <div className="table-container" style={{ marginBottom: '2rem' }}>
+                          {supervisors.length === 0 ? (
+                            <div className="no-data-msg">لا يوجد مشرفين مسجلين بالنظام حالياً.</div>
+                          ) : (
+                            <table>
+                              <thead><tr><th>الكود</th><th>الاسم</th><th>عدد المناديب</th><th>الإجراءات</th></tr></thead>
+                              <tbody>
+                                {supervisors.map(sup => (
+                                  <tr key={sup.id}>
+                                    <td><strong>{sup.code}</strong></td>
+                                    <td>{sup.name}</td>
+                                    <td><span className="badge badge-retail" style={{ backgroundColor: 'rgba(255,255,255,0.08)', color: 'var(--text-primary)' }}>{sup.reps_count} مندوب</span></td>
+                                    <td>
+                                      <div style={{ display: 'flex', gap: '0.5rem' }}>
+                                        <button className="btn btn-secondary" style={{ padding: '0.4rem 0.8rem', fontSize: '0.8rem' }} onClick={() => handleViewSupervisorReps(sup.id)}>👥 عرض المناديب</button>
+                                        {currentUser.role === 'manager' && (
+                                          <button className="btn btn-secondary" style={{ padding: '0.4rem 0.8rem', fontSize: '0.8rem', backgroundColor: 'var(--danger-bg)', color: 'var(--danger)', borderColor: 'rgba(244,63,94,0.2)' }} onClick={() => handleDeleteSupervisor(sup.id, sup.name)}>🗑️ حذف</button>
+                                        )}
+                                      </div>
+                                    </td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          )}
+                        </div>
+                        <h4 style={{ marginBottom: '1rem', color: 'var(--primary)', fontWeight: 700 }}>💵 الحسابات المالية للمشرفين</h4>
+                        {renderClassTable('supervisor_staff', 'مشرفين')}
+                      </div>
+                    )}
+
+                    {/* ── OTHER CLASSIFICATIONS ── */}
+                    {repsSubTab === 'accountants' && renderClassTable('accountant_staff', 'محاسبين')}
+                    {repsSubTab === 'admin' && renderClassTable('admin_staff', 'موظفي الإدارة')}
+                    {repsSubTab === 'warehouse' && renderClassTable('warehouse_staff', 'أمناء/عمال المخازن')}
+                    {repsSubTab === 'drivers' && renderClassTable('driver', 'سائقين')}
+                    {repsSubTab === 'workers' && renderClassTable('worker', 'عمال')}
+                  </div>
+                )}
+              </div>
+
+              {/* Right panel: Add Supervisor (supervisors tab) or Add Rep/Employee (other tabs) */}
+              {currentUser.role === 'manager' && (
+                <div>
+                  {repsSubTab === 'supervisors' && !selectedRepLedger && !selectedSupervisorReps ? (
+                    <div className="panel">
+                      <div className="panel-header">
+                        <h2 className="panel-title">➕ إضافة مشرف جديد</h2>
+                      </div>
+                      {supervisorError && <div className="alert alert-error">⚠️ {supervisorError}</div>}
+                      {supervisorSuccess && <div className="alert alert-success">✔️ {supervisorSuccess}</div>}
+                      <form onSubmit={handleAddSupervisor}>
                         <div className="form-group" style={{ marginBottom: '1rem' }}>
-                          <label>المشرف المسؤول</label>
-                          <select value={newRep.supervisor_id} onChange={(e) => setNewRep({ ...newRep, supervisor_id: e.target.value })}>
-                            <option value="">اختر المشرف (اختياري)...</option>
-                            {supervisors.map(s => <option key={s.id} value={s.id}>{s.name} ({s.code})</option>)}
-                          </select>
+                          <label>كود المشرف <span style={{ color: 'var(--danger)' }}>*</span></label>
+                          <input type="text" value={newSupervisor.code} readOnly disabled style={{ background: 'rgba(255,255,255,0.05)', cursor: 'not-allowed' }} />
                         </div>
                         <div className="form-group" style={{ marginBottom: '1.5rem' }}>
-                          <label>كلمة مرور المندوب <span style={{ color: 'var(--danger)' }}>*</span></label>
-                          <input type="password" placeholder="أدخل كلمة مرور قوية لتسجيل الدخول" value={newRep.password || ''} onChange={(e) => setNewRep({ ...newRep, password: e.target.value })} required />
+                          <label>اسم المشرف بالكامل <span style={{ color: 'var(--danger)' }}>*</span></label>
+                          <input type="text" placeholder="مثال: أحمد عبد الله محمد" value={newSupervisor.name} onChange={(e) => setNewSupervisor({ ...newSupervisor, name: e.target.value })} required />
                         </div>
-                      </>
-                    )}
-                    <div className="form-group" style={{ marginBottom: '1rem' }}>
-                      <label>📍 موقع / فرع العمل المخصص للموظف</label>
-                      <select
-                        value={newRep.assigned_work_zone_id || ''}
-                        onChange={(e) => setNewRep({ ...newRep, assigned_work_zone_id: e.target.value })}
-                      >
-                        <option value="">كل المواقع / غير محدد موقع ثابت...</option>
-                        {workZonesList.map(wz => (
-                          <option key={wz.id} value={wz.id}>📍 {wz.name}</option>
-                        ))}
-                      </select>
+                        <button type="submit" className="btn btn-primary" style={{ width: '100%' }}>حفظ المشرف الجديد</button>
+                      </form>
                     </div>
-                    <div className="form-group" style={{ marginBottom: '1.5rem', background: 'rgba(255,255,255,0.03)', padding: '0.75rem 1rem', borderRadius: '12px', border: '1px solid var(--border-color)' }}>
-                      <label style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', cursor: 'pointer', margin: 0, fontWeight: 'bold', fontSize: '0.9rem' }}>
-                        <input
-                          type="checkbox"
-                          checked={Boolean(newRep.allow_multi_location || newRep.classification === 'driver' || newRep.classification === 'retail_rep' || newRep.classification === 'wholesale_rep')}
-                          onChange={(e) => setNewRep({ ...newRep, allow_multi_location: e.target.checked })}
-                        />
-                        <span>🗺️ إتاحة إثبات الحضور والبصمة في كافة المواقع والمتعددة خلال اليوم (للمندوبين والسائقين)</span>
-                      </label>
+                  ) : (
+                    <div className="panel">
+                      <div className="panel-header">
+                        <h2 className="panel-title">➕ إضافة موظف / مندوب جديد</h2>
+                      </div>
+                      {repError && <div className="alert alert-error">⚠️ {repError}</div>}
+                      {repSuccess && <div className="alert alert-success">✔️ {repSuccess}</div>}
+                      <form onSubmit={handleAddRep}>
+                        <div className="form-group" style={{ marginBottom: '1rem' }}>
+                          <label>كود الحساب <span style={{ color: 'var(--danger)' }}>*</span></label>
+                          <input type="text" value={newRep.code} readOnly disabled style={{ background: 'rgba(255,255,255,0.05)', cursor: 'not-allowed' }} />
+                        </div>
+                        <div className="form-group" style={{ marginBottom: '1rem' }}>
+                          <label>تصنيف الحساب الوظيفي <span style={{ color: 'var(--danger)' }}>*</span></label>
+                          <select
+                            value={newRep.classification || 'retail_rep'}
+                            onChange={(e) => {
+                              const cls = e.target.value;
+                              const isRep = (cls === 'retail_rep' || cls === 'wholesale_rep');
+                              const canAgency = isRep || cls === 'driver';
+                              setNewRep({ ...newRep, classification: cls, type: cls === 'wholesale_rep' ? 'wholesale' : 'retail', agency_id: canAgency ? newRep.agency_id : '', supervisor_id: isRep ? newRep.supervisor_id : '', password: isRep ? newRep.password : '' });
+                            }}
+                            required
+                          >
+                            <option value="retail_rep">🛍️ مندوب تجزئة</option>
+                            <option value="wholesale_rep">💼 مندوب جملة</option>
+                            <option value="supervisor_staff">👔 مشرف</option>
+                            <option value="accountant_staff">💼 محاسب</option>
+                            <option value="admin_staff">👑 موظف إداري</option>
+                            <option value="warehouse_staff">📦 أمين/عامل مخزن</option>
+                            <option value="driver">🚚 سائق</option>
+                            <option value="worker">🔧 عامل</option>
+                          </select>
+                        </div>
+                        <div className="form-group" style={{ marginBottom: '1rem' }}>
+                          <label>الاسم بالكامل <span style={{ color: 'var(--danger)' }}>*</span></label>
+                          <input type="text" placeholder="مثال: محمد السيد أحمد" value={newRep.name} onChange={(e) => setNewRep({ ...newRep, name: e.target.value })} required />
+                        </div>
+                        {(newRep.classification === 'retail_rep' || newRep.classification === 'wholesale_rep' || newRep.classification === 'driver') && (
+                          <div className="form-group" style={{ marginBottom: '1rem' }}>
+                            <label>
+                              {newRep.classification === 'driver' ? 'التوكيل التابع له السائق' : 'التوكيل التابع له المندوب'}
+                              {(newRep.classification === 'retail_rep' || newRep.classification === 'wholesale_rep') && <span style={{ color: 'var(--danger)' }}> *</span>}
+                            </label>
+                            <select
+                              value={newRep.agency_id}
+                              onChange={(e) => setNewRep({ ...newRep, agency_id: e.target.value })}
+                              required={newRep.classification === 'retail_rep' || newRep.classification === 'wholesale_rep'}
+                            >
+                              <option value="">اختر التوكيل{newRep.classification === 'driver' ? ' (اختياري)...' : '...'}</option>
+                              {agencies.map(a => <option key={a.id} value={a.id}>{a.name} ({a.code})</option>)}
+                            </select>
+                          </div>
+                        )}
+                        {(newRep.classification === 'retail_rep' || newRep.classification === 'wholesale_rep') && (
+                          <>
+                            <div className="form-group" style={{ marginBottom: '1rem' }}>
+                              <label>المشرف المسؤول</label>
+                              <select value={newRep.supervisor_id} onChange={(e) => setNewRep({ ...newRep, supervisor_id: e.target.value })}>
+                                <option value="">اختر المشرف (اختياري)...</option>
+                                {supervisors.map(s => <option key={s.id} value={s.id}>{s.name} ({s.code})</option>)}
+                              </select>
+                            </div>
+                            <div className="form-group" style={{ marginBottom: '1.5rem' }}>
+                              <label>كلمة مرور المندوب <span style={{ color: 'var(--danger)' }}>*</span></label>
+                              <input type="password" placeholder="أدخل كلمة مرور قوية لتسجيل الدخول" value={newRep.password || ''} onChange={(e) => setNewRep({ ...newRep, password: e.target.value })} required />
+                            </div>
+                          </>
+                        )}
+                        <div className="form-group" style={{ marginBottom: '1rem' }}>
+                          <label>📍 موقع / فرع العمل المخصص للموظف</label>
+                          <select
+                            value={newRep.assigned_work_zone_id || ''}
+                            onChange={(e) => setNewRep({ ...newRep, assigned_work_zone_id: e.target.value })}
+                          >
+                            <option value="">كل المواقع / غير محدد موقع ثابت...</option>
+                            {workZonesList.map(wz => (
+                              <option key={wz.id} value={wz.id}>📍 {wz.name}</option>
+                            ))}
+                          </select>
+                        </div>
+                        <div className="form-group" style={{ marginBottom: '1.5rem', background: 'rgba(255,255,255,0.03)', padding: '0.75rem 1rem', borderRadius: '12px', border: '1px solid var(--border-color)' }}>
+                          <label style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', cursor: 'pointer', margin: 0, fontWeight: 'bold', fontSize: '0.9rem' }}>
+                            <input
+                              type="checkbox"
+                              checked={Boolean(newRep.allow_multi_location || newRep.classification === 'driver' || newRep.classification === 'retail_rep' || newRep.classification === 'wholesale_rep')}
+                              onChange={(e) => setNewRep({ ...newRep, allow_multi_location: e.target.checked })}
+                            />
+                            <span>🗺️ إتاحة إثبات الحضور والبصمة في كافة المواقع والمتعددة خلال اليوم (للمندوبين والسائقين)</span>
+                          </label>
+                        </div>
+                        <div className="form-group" style={{ marginBottom: '1.5rem' }}>
+                          <label>رقم الهاتف</label>
+                          <input type="text" placeholder="مثال: 010xxxxxxxx" value={newRep.phone} onChange={(e) => setNewRep({ ...newRep, phone: e.target.value })} />
+                        </div>
+                        <button type="submit" className="btn btn-primary" style={{ width: '100%' }}>حفظ الموظف الجديد</button>
+                      </form>
                     </div>
-                    <div className="form-group" style={{ marginBottom: '1.5rem' }}>
-                      <label>رقم الهاتف</label>
-                      <input type="text" placeholder="مثال: 010xxxxxxxx" value={newRep.phone} onChange={(e) => setNewRep({ ...newRep, phone: e.target.value })} />
+                  )}
+                </div>
+              )}
+
+              {/* EDIT WORK ZONE MODAL */}
+              {editingRepZone && (
+                <div className="modal-overlay" onClick={() => setEditingRepZone(null)}>
+                  <div className="modal-content" onClick={(e) => e.stopPropagation()} style={{ maxWidth: '500px', direction: 'rtl' }}>
+                    <div className="modal-header">
+                      <h3>📍 تخصيص موقع العمل وبصمة الحضور: {editingRepZone.name} ({editingRepZone.code})</h3>
+                      <button className="modal-close" onClick={() => setEditingRepZone(null)}>✕</button>
                     </div>
-                    <button type="submit" className="btn btn-primary" style={{ width: '100%' }}>حفظ الموظف الجديد</button>
-                  </form>
+                    <form onSubmit={handleSaveRepZone}>
+                      <div className="modal-body">
+                        <div className="form-group" style={{ marginBottom: '1rem' }}>
+                          <label>موقع العمل المعتمد (Work Zone):</label>
+                          <select
+                            value={editingRepZone.assigned_work_zone_id || ''}
+                            onChange={(e) => setEditingRepZone({ ...editingRepZone, assigned_work_zone_id: e.target.value })}
+                          >
+                            <option value="">كل المواقع / غير محدد موقع ثابت...</option>
+                            {workZonesList.map(wz => (
+                              <option key={wz.id} value={wz.id}>📍 {wz.name}</option>
+                            ))}
+                          </select>
+                        </div>
+                        <div className="form-group" style={{ background: 'rgba(255,255,255,0.03)', padding: '0.85rem 1rem', borderRadius: '12px', border: '1px solid var(--border-color)' }}>
+                          <label style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', cursor: 'pointer', margin: 0, fontWeight: 'bold', fontSize: '0.9rem' }}>
+                            <input
+                              type="checkbox"
+                              checked={Boolean(editingRepZone.allow_multi_location || editingRepZone.classification === 'driver' || editingRepZone.classification === 'retail_rep' || editingRepZone.classification === 'wholesale_rep')}
+                              onChange={(e) => setEditingRepZone({ ...editingRepZone, allow_multi_location: e.target.checked })}
+                            />
+                            <span>🗺️ إتاحة إثبات الحضور والتوقيع في مواقع فروع متعددة خلال اليوم (للمندوبين والسائقين)</span>
+                          </label>
+                        </div>
+                      </div>
+                      <div className="modal-footer" style={{ marginTop: '1.5rem', display: 'flex', gap: '0.5rem', justifyContent: 'flex-end' }}>
+                        <button type="button" className="btn btn-secondary" onClick={() => setEditingRepZone(null)}>إلغاء</button>
+                        <button type="submit" className="btn btn-primary">حفظ الإعدادات 💾</button>
+                      </div>
+                    </form>
+                  </div>
+                </div>
+              )}
+
+              {/* EDIT EMPLOYEE MODAL */}
+              {editingRep && (
+                <div className="modal-overlay" onClick={() => setEditingRep(null)}>
+                  <div className="modal-content" onClick={(e) => e.stopPropagation()} style={{ maxWidth: '550px', direction: 'rtl' }}>
+                    <div className="modal-header">
+                      <h3>✏️ تعديل بيانات الموظف: {editingRep.name} ({editingRep.code})</h3>
+                      <button className="modal-close" onClick={() => setEditingRep(null)}>✕</button>
+                    </div>
+                    <form onSubmit={handleSaveRepEdit}>
+                      <div className="modal-body">
+                        <div className="form-group" style={{ marginBottom: '1rem' }}>
+                          <label>كود الحساب الوظيفي</label>
+                          <input type="text" value={editingRep.code} readOnly disabled style={{ background: 'rgba(255,255,255,0.05)', cursor: 'not-allowed' }} />
+                        </div>
+                        <div className="form-group" style={{ marginBottom: '1rem' }}>
+                          <label>تصنيف الحساب الوظيفي <span style={{ color: 'var(--danger)' }}>*</span></label>
+                          <select
+                            value={editingRep.classification || 'retail_rep'}
+                            onChange={(e) => {
+                              const cls = e.target.value;
+                              const isRep = (cls === 'retail_rep' || cls === 'wholesale_rep');
+                              setEditingRep({
+                                ...editingRep,
+                                classification: cls,
+                                type: cls === 'wholesale_rep' ? 'wholesale' : 'retail',
+                                agency_id: isRep ? editingRep.agency_id : '',
+                                supervisor_id: isRep ? editingRep.supervisor_id : ''
+                              });
+                            }}
+                            required
+                          >
+                            <option value="retail_rep">🛍️ مندوب تجزئة</option>
+                            <option value="wholesale_rep">💼 مندوب جملة</option>
+                            <option value="supervisor_staff">👔 مشرف</option>
+                            <option value="accountant_staff">💼 محاسب</option>
+                            <option value="admin_staff">👑 موظف إداري</option>
+                            <option value="warehouse_staff">📦 أمين/عامل مخزن</option>
+                            <option value="driver">🚚 سائق</option>
+                            <option value="worker">🔧 عامل</option>
+                          </select>
+                        </div>
+                        <div className="form-group" style={{ marginBottom: '1rem' }}>
+                          <label>الاسم بالكامل <span style={{ color: 'var(--danger)' }}>*</span></label>
+                          <input
+                            type="text"
+                            value={editingRep.name || ''}
+                            onChange={(e) => setEditingRep({ ...editingRep, name: e.target.value })}
+                            required
+                          />
+                        </div>
+                        <div className="form-group" style={{ marginBottom: '1rem' }}>
+                          <label>رقم الهاتف</label>
+                          <input
+                            type="text"
+                            value={editingRep.phone || ''}
+                            onChange={(e) => setEditingRep({ ...editingRep, phone: e.target.value })}
+                            placeholder="مثال: 010xxxxxxxx"
+                          />
+                        </div>
+                        {(editingRep.classification === 'retail_rep' || editingRep.classification === 'wholesale_rep' || editingRep.classification === 'driver') && (
+                          <div className="form-group" style={{ marginBottom: '1rem' }}>
+                            <label>
+                              {editingRep.classification === 'driver' ? 'التوكيل التابع له السائق' : 'التوكيل التابع له المندوب'}
+                              {(editingRep.classification === 'retail_rep' || editingRep.classification === 'wholesale_rep') && <span style={{ color: 'var(--danger)' }}> *</span>}
+                            </label>
+                            <select
+                              value={editingRep.agency_id || ''}
+                              onChange={(e) => setEditingRep({ ...editingRep, agency_id: e.target.value })}
+                              required={editingRep.classification === 'retail_rep' || editingRep.classification === 'wholesale_rep'}
+                            >
+                              <option value="">اختر التوكيل{editingRep.classification === 'driver' ? ' (اختياري)...' : '...'}</option>
+                              {agencies.map(a => <option key={a.id} value={a.id}>{a.name} ({a.code})</option>)}
+                            </select>
+                          </div>
+                        )}
+                        {(editingRep.classification === 'retail_rep' || editingRep.classification === 'wholesale_rep') && (
+                          <div className="form-group" style={{ marginBottom: '1rem' }}>
+                            <label>المشرف المسؤول</label>
+                            <select
+                              value={editingRep.supervisor_id || ''}
+                              onChange={(e) => setEditingRep({ ...editingRep, supervisor_id: e.target.value })}
+                            >
+                              <option value="">اختر المشرف (اختياري)...</option>
+                              {supervisors.map(s => <option key={s.id} value={s.id}>{s.name} ({s.code})</option>)}
+                            </select>
+                          </div>
+                        )}
+                        <div className="form-group" style={{ marginBottom: '1rem' }}>
+                          <label>📍 موقع / فرع العمل المخصص</label>
+                          <select
+                            value={editingRep.assigned_work_zone_id || ''}
+                            onChange={(e) => setEditingRep({ ...editingRep, assigned_work_zone_id: e.target.value })}
+                          >
+                            <option value="">كل المواقع / غير محدد موقع ثابت...</option>
+                            {workZonesList.map(wz => (
+                              <option key={wz.id} value={wz.id}>📍 {wz.name}</option>
+                            ))}
+                          </select>
+                        </div>
+                        <div className="form-group" style={{ background: 'rgba(255,255,255,0.03)', padding: '0.85rem 1rem', borderRadius: '12px', border: '1px solid var(--border-color)' }}>
+                          <label style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', cursor: 'pointer', margin: 0, fontWeight: 'bold', fontSize: '0.9rem' }}>
+                            <input
+                              type="checkbox"
+                              checked={Boolean(editingRep.allow_multi_location || editingRep.classification === 'driver' || editingRep.classification === 'retail_rep' || editingRep.classification === 'wholesale_rep')}
+                              onChange={(e) => setEditingRep({ ...editingRep, allow_multi_location: e.target.checked })}
+                            />
+                            <span>🗺️ إتاحة إثبات الحضور والتوقيع في مواقع فروع متعددة خلال اليوم</span>
+                          </label>
+                        </div>
+                      </div>
+                      <div className="modal-footer" style={{ marginTop: '1.5rem', display: 'flex', gap: '0.5rem', justifyContent: 'flex-end' }}>
+                        <button type="button" className="btn btn-secondary" onClick={() => setEditingRep(null)}>إلغاء</button>
+                        <button type="submit" className="btn btn-primary">حفظ التعديلات 💾</button>
+                      </div>
+                    </form>
+                  </div>
+                </div>
+              )}
+
+              {/* EDIT SUPERVISOR MODAL */}
+              {editingSupervisor && (
+                <div className="modal-overlay" onClick={() => setEditingSupervisor(null)}>
+                  <div className="modal-content" onClick={(e) => e.stopPropagation()} style={{ maxWidth: '480px', direction: 'rtl' }}>
+                    <div className="modal-header">
+                      <h3>✏️ تعديل بيانات المشرف: {editingSupervisor.code}</h3>
+                      <button className="modal-close" onClick={() => setEditingSupervisor(null)}>✕</button>
+                    </div>
+                    <form onSubmit={handleSaveSupervisorEdit}>
+                      <div className="modal-body">
+                        <div className="form-group" style={{ marginBottom: '1rem' }}>
+                          <label>كود المشرف</label>
+                          <input type="text" value={editingSupervisor.code} readOnly disabled style={{ background: 'rgba(255,255,255,0.05)', cursor: 'not-allowed' }} />
+                        </div>
+                        <div className="form-group" style={{ marginBottom: '1rem' }}>
+                          <label>اسم المشرف بالكامل <span style={{ color: 'var(--danger)' }}>*</span></label>
+                          <input
+                            type="text"
+                            value={editingSupervisor.name || ''}
+                            onChange={(e) => setEditingSupervisor({ ...editingSupervisor, name: e.target.value })}
+                            required
+                          />
+                        </div>
+                      </div>
+                      <div className="modal-footer" style={{ marginTop: '1.5rem', display: 'flex', gap: '0.5rem', justifyContent: 'flex-end' }}>
+                        <button type="button" className="btn btn-secondary" onClick={() => setEditingSupervisor(null)}>إلغاء</button>
+                        <button type="submit" className="btn btn-primary">حفظ البيانات 💾</button>
+                      </div>
+                    </form>
+                  </div>
                 </div>
               )}
             </div>
           )}
 
-          {/* EDIT WORK ZONE MODAL */}
-          {editingRepZone && (
-            <div className="modal-overlay" onClick={() => setEditingRepZone(null)}>
-              <div className="modal-content" onClick={(e) => e.stopPropagation()} style={{ maxWidth: '500px', direction: 'rtl' }}>
-                <div className="modal-header">
-                  <h3>📍 تخصيص موقع العمل وبصمة الحضور: {editingRepZone.name} ({editingRepZone.code})</h3>
-                  <button className="modal-close" onClick={() => setEditingRepZone(null)}>✕</button>
-                </div>
-                <form onSubmit={handleSaveRepZone}>
-                  <div className="modal-body">
-                    <div className="form-group" style={{ marginBottom: '1rem' }}>
-                      <label>موقع العمل المعتمد (Work Zone):</label>
-                      <select
-                        value={editingRepZone.assigned_work_zone_id || ''}
-                        onChange={(e) => setEditingRepZone({ ...editingRepZone, assigned_work_zone_id: e.target.value })}
-                      >
-                        <option value="">كل المواقع / غير محدد موقع ثابت...</option>
-                        {workZonesList.map(wz => (
-                          <option key={wz.id} value={wz.id}>📍 {wz.name}</option>
-                        ))}
-                      </select>
-                    </div>
-                    <div className="form-group" style={{ background: 'rgba(255,255,255,0.03)', padding: '0.85rem 1rem', borderRadius: '12px', border: '1px solid var(--border-color)' }}>
-                      <label style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', cursor: 'pointer', margin: 0, fontWeight: 'bold', fontSize: '0.9rem' }}>
-                        <input
-                          type="checkbox"
-                          checked={Boolean(editingRepZone.allow_multi_location || editingRepZone.classification === 'driver' || editingRepZone.classification === 'retail_rep' || editingRepZone.classification === 'wholesale_rep')}
-                          onChange={(e) => setEditingRepZone({ ...editingRepZone, allow_multi_location: e.target.checked })}
-                        />
-                        <span>🗺️ إتاحة إثبات الحضور والتوقيع في مواقع فروع متعددة خلال اليوم (للمندوبين والسائقين)</span>
-                      </label>
-                    </div>
-                  </div>
-                  <div className="modal-footer" style={{ marginTop: '1.5rem', display: 'flex', gap: '0.5rem', justifyContent: 'flex-end' }}>
-                    <button type="button" className="btn btn-secondary" onClick={() => setEditingRepZone(null)}>إلغاء</button>
-                    <button type="submit" className="btn btn-primary">حفظ الإعدادات 💾</button>
-                  </div>
-                </form>
-              </div>
-            </div>
-          )}
 
-          {/* EDIT EMPLOYEE MODAL */}
-          {editingRep && (
-            <div className="modal-overlay" onClick={() => setEditingRep(null)}>
-              <div className="modal-content" onClick={(e) => e.stopPropagation()} style={{ maxWidth: '550px', direction: 'rtl' }}>
-                <div className="modal-header">
-                  <h3>✏️ تعديل بيانات الموظف: {editingRep.name} ({editingRep.code})</h3>
-                  <button className="modal-close" onClick={() => setEditingRep(null)}>✕</button>
+
+
+
+          {/* CAR EXPENSES TAB */}
+          {activeTab === 'car-expenses' && (
+            <div className="car-expenses-container">
+
+              {/* Metrics Summary Row */}
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '1.5rem', marginBottom: '1.5rem' }}>
+                <div style={{
+                  background: 'linear-gradient(135deg, rgba(239,68,68,0.15) 0%, rgba(220,38,38,0.08) 100%)',
+                  border: '2px solid rgba(239,68,68,0.35)',
+                  borderRadius: '20px', padding: '1.5rem',
+                  position: 'relative', overflow: 'hidden'
+                }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', marginBottom: '0.5rem' }}>
+                    <span style={{ fontSize: '1.5rem' }}>🚗</span>
+                    <span style={{ fontSize: '0.85rem', fontWeight: 700, color: '#f87171', textTransform: 'uppercase' }}>إجمالي مصاريف السيارات</span>
+                  </div>
+                  <div style={{ fontSize: '2.2rem', fontWeight: 900, color: '#ef4444' }}>
+                    {totalCarExpenses.toLocaleString('en-US', { minimumFractionDigits: 2 })}
+                    <span style={{ fontSize: '1rem', fontWeight: 400, color: '#fca5a5', marginRight: '0.3rem' }}>ج.م</span>
+                  </div>
                 </div>
-                <form onSubmit={handleSaveRepEdit}>
-                  <div className="modal-body">
-                    <div className="form-group" style={{ marginBottom: '1rem' }}>
-                      <label>كود الحساب الوظيفي</label>
-                      <input type="text" value={editingRep.code} readOnly disabled style={{ background: 'rgba(255,255,255,0.05)', cursor: 'not-allowed' }} />
-                    </div>
-                    <div className="form-group" style={{ marginBottom: '1rem' }}>
-                      <label>تصنيف الحساب الوظيفي <span style={{ color: 'var(--danger)' }}>*</span></label>
-                      <select
-                        value={editingRep.classification || 'retail_rep'}
-                        onChange={(e) => {
-                          const cls = e.target.value;
-                          const isRep = (cls === 'retail_rep' || cls === 'wholesale_rep');
-                          setEditingRep({
-                            ...editingRep,
-                            classification: cls,
-                            type: cls === 'wholesale_rep' ? 'wholesale' : 'retail',
-                            agency_id: isRep ? editingRep.agency_id : '',
-                            supervisor_id: isRep ? editingRep.supervisor_id : ''
-                          });
-                        }}
-                        required
-                      >
-                        <option value="retail_rep">🛍️ مندوب تجزئة</option>
-                        <option value="wholesale_rep">💼 مندوب جملة</option>
-                        <option value="supervisor_staff">👔 مشرف</option>
-                        <option value="accountant_staff">💼 محاسب</option>
-                        <option value="admin_staff">👑 موظف إداري</option>
-                        <option value="warehouse_staff">📦 أمين/عامل مخزن</option>
-                        <option value="driver">🚚 سائق</option>
-                        <option value="worker">🔧 عامل</option>
-                      </select>
-                    </div>
-                    <div className="form-group" style={{ marginBottom: '1rem' }}>
-                      <label>الاسم بالكامل <span style={{ color: 'var(--danger)' }}>*</span></label>
-                      <input
-                        type="text"
-                        value={editingRep.name || ''}
-                        onChange={(e) => setEditingRep({ ...editingRep, name: e.target.value })}
-                        required
-                      />
-                    </div>
-                    <div className="form-group" style={{ marginBottom: '1rem' }}>
-                      <label>رقم الهاتف</label>
-                      <input
-                        type="text"
-                        value={editingRep.phone || ''}
-                        onChange={(e) => setEditingRep({ ...editingRep, phone: e.target.value })}
-                        placeholder="مثال: 010xxxxxxxx"
-                      />
-                    </div>
-                    {(editingRep.classification === 'retail_rep' || editingRep.classification === 'wholesale_rep' || editingRep.classification === 'driver') && (
-                      <div className="form-group" style={{ marginBottom: '1rem' }}>
-                        <label>
-                          {editingRep.classification === 'driver' ? 'التوكيل التابع له السائق' : 'التوكيل التابع له المندوب'}
-                          {(editingRep.classification === 'retail_rep' || editingRep.classification === 'wholesale_rep') && <span style={{ color: 'var(--danger)' }}> *</span>}
-                        </label>
-                        <select
-                          value={editingRep.agency_id || ''}
-                          onChange={(e) => setEditingRep({ ...editingRep, agency_id: e.target.value })}
-                          required={editingRep.classification === 'retail_rep' || editingRep.classification === 'wholesale_rep'}
-                        >
-                          <option value="">اختر التوكيل{editingRep.classification === 'driver' ? ' (اختياري)...' : '...'}</option>
-                          {agencies.map(a => <option key={a.id} value={a.id}>{a.name} ({a.code})</option>)}
-                        </select>
+
+                <div style={{
+                  background: 'linear-gradient(135deg, rgba(245,158,11,0.15) 0%, rgba(217,119,6,0.08) 100%)',
+                  border: '2px solid rgba(245,158,11,0.35)',
+                  borderRadius: '20px', padding: '1.5rem',
+                  position: 'relative', overflow: 'hidden'
+                }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', marginBottom: '0.5rem' }}>
+                    <span style={{ fontSize: '1.5rem' }}>📊</span>
+                    <span style={{ fontSize: '0.85rem', fontWeight: 700, color: '#fbbf24' }}>عدد العمليات المسجلة</span>
+                  </div>
+                  <div style={{ fontSize: '2.2rem', fontWeight: 900, color: '#f59e0b' }}>
+                    {carExpensesCount.toLocaleString('en-US')}
+                    <span style={{ fontSize: '1rem', fontWeight: 400, color: '#fde68a', marginRight: '0.3rem' }}>حركة</span>
+                  </div>
+                </div>
+
+                <div style={{
+                  background: 'linear-gradient(135deg, rgba(59,130,246,0.15) 0%, rgba(37,99,235,0.08) 100%)',
+                  border: '2px solid rgba(59,130,246,0.35)',
+                  borderRadius: '20px', padding: '1.5rem',
+                  position: 'relative', overflow: 'hidden'
+                }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', marginBottom: '0.5rem' }}>
+                    <span style={{ fontSize: '1.5rem' }}>📈</span>
+                    <span style={{ fontSize: '0.85rem', fontWeight: 700, color: '#60a5fa' }}>متوسط الحركة الواحدة</span>
+                  </div>
+                  <div style={{ fontSize: '2.2rem', fontWeight: 900, color: '#3b82f6' }}>
+                    {averageCarExpense.toLocaleString('en-US', { minimumFractionDigits: 2 })}
+                    <span style={{ fontSize: '1rem', fontWeight: 400, color: '#93c5fd', marginRight: '0.3rem' }}>ج.م</span>
+                  </div>
+                </div>
+              </div>
+
+              <div className="panel" style={{ marginBottom: '1.5rem', overflow: 'hidden' }}>
+                <div className="panel-header">
+                  <h3 className="panel-title">🚗 إدارة أسطول السيارات</h3>
+                </div>
+                <CarManagement onCarAdded={loadCarExpenses} onCarClick={(car) => loadCarLedger(car)} />
+              </div>
+
+              {/* CAR LEDGER MODAL POPUP */}
+              {selectedCarLedger && (
+                <div style={{
+                  position: 'fixed',
+                  top: 0, left: 0, right: 0, bottom: 0,
+                  backgroundColor: 'rgba(15, 23, 42, 0.85)',
+                  backdropFilter: 'blur(8px)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  zIndex: 1200,
+                  padding: '1rem'
+                }}>
+                  <div style={{
+                    background: 'linear-gradient(145deg, #1e293b 0%, #0f172a 100%)',
+                    borderRadius: '24px',
+                    maxWidth: '980px',
+                    width: '100%',
+                    maxHeight: '90vh',
+                    overflowY: 'auto',
+                    padding: '1.75rem',
+                    border: '1px solid rgba(255, 255, 255, 0.12)',
+                    boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.6)',
+                    direction: 'rtl',
+                    color: '#f8fafc'
+                  }}>
+                    {/* Modal Header */}
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.5rem', borderBottom: '1px solid #334155', paddingBottom: '1rem' }}>
+                      <div>
+                        <h2 style={{ margin: 0, fontSize: '1.4rem', color: '#f8fafc', fontWeight: '800', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                          📋 كشف الحساب التفصيلي للسيارة:
+                          <span style={{ background: '#0f172a', padding: '0.2rem 0.8rem', borderRadius: '10px', border: '1px solid #334155', color: '#60a5fa' }}>
+                            {selectedCarLedger.plate_letters ? `${selectedCarLedger.plate_letters} - ${selectedCarLedger.plate_numbers}` : selectedCarLedger.plate_number}
+                            {selectedCarLedger.driver_name ? ` (👤 السائق: ${selectedCarLedger.driver_name})` : ''}
+                          </span>
+                        </h2>
                       </div>
-                    )}
-                    {(editingRep.classification === 'retail_rep' || editingRep.classification === 'wholesale_rep') && (
-                      <div className="form-group" style={{ marginBottom: '1rem' }}>
-                        <label>المشرف المسؤول</label>
-                        <select
-                          value={editingRep.supervisor_id || ''}
-                          onChange={(e) => setEditingRep({ ...editingRep, supervisor_id: e.target.value })}
-                        >
-                          <option value="">اختر المشرف (اختياري)...</option>
-                          {supervisors.map(s => <option key={s.id} value={s.id}>{s.name} ({s.code})</option>)}
-                        </select>
-                      </div>
-                    )}
-                    <div className="form-group" style={{ marginBottom: '1rem' }}>
-                      <label>📍 موقع / فرع العمل المخصص</label>
-                      <select
-                        value={editingRep.assigned_work_zone_id || ''}
-                        onChange={(e) => setEditingRep({ ...editingRep, assigned_work_zone_id: e.target.value })}
-                      >
-                        <option value="">كل المواقع / غير محدد موقع ثابت...</option>
-                        {workZonesList.map(wz => (
-                          <option key={wz.id} value={wz.id}>📍 {wz.name}</option>
-                        ))}
-                      </select>
-                    </div>
-                    <div className="form-group" style={{ background: 'rgba(255,255,255,0.03)', padding: '0.85rem 1rem', borderRadius: '12px', border: '1px solid var(--border-color)' }}>
-                      <label style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', cursor: 'pointer', margin: 0, fontWeight: 'bold', fontSize: '0.9rem' }}>
-                        <input
-                          type="checkbox"
-                          checked={Boolean(editingRep.allow_multi_location || editingRep.classification === 'driver' || editingRep.classification === 'retail_rep' || editingRep.classification === 'wholesale_rep')}
-                          onChange={(e) => setEditingRep({ ...editingRep, allow_multi_location: e.target.checked })}
-                        />
-                        <span>🗺️ إتاحة إثبات الحضور والتوقيع في مواقع فروع متعددة خلال اليوم</span>
-                      </label>
-                    </div>
-                  </div>
-                  <div className="modal-footer" style={{ marginTop: '1.5rem', display: 'flex', gap: '0.5rem', justifyContent: 'flex-end' }}>
-                    <button type="button" className="btn btn-secondary" onClick={() => setEditingRep(null)}>إلغاء</button>
-                    <button type="submit" className="btn btn-primary">حفظ التعديلات 💾</button>
-                  </div>
-                </form>
-              </div>
-            </div>
-          )}
-
-          {/* EDIT SUPERVISOR MODAL */}
-          {editingSupervisor && (
-            <div className="modal-overlay" onClick={() => setEditingSupervisor(null)}>
-              <div className="modal-content" onClick={(e) => e.stopPropagation()} style={{ maxWidth: '480px', direction: 'rtl' }}>
-                <div className="modal-header">
-                  <h3>✏️ تعديل بيانات المشرف: {editingSupervisor.code}</h3>
-                  <button className="modal-close" onClick={() => setEditingSupervisor(null)}>✕</button>
-                </div>
-                <form onSubmit={handleSaveSupervisorEdit}>
-                  <div className="modal-body">
-                    <div className="form-group" style={{ marginBottom: '1rem' }}>
-                      <label>كود المشرف</label>
-                      <input type="text" value={editingSupervisor.code} readOnly disabled style={{ background: 'rgba(255,255,255,0.05)', cursor: 'not-allowed' }} />
-                    </div>
-                    <div className="form-group" style={{ marginBottom: '1rem' }}>
-                      <label>اسم المشرف بالكامل <span style={{ color: 'var(--danger)' }}>*</span></label>
-                      <input
-                        type="text"
-                        value={editingSupervisor.name || ''}
-                        onChange={(e) => setEditingSupervisor({ ...editingSupervisor, name: e.target.value })}
-                        required
-                      />
-                    </div>
-                  </div>
-                  <div className="modal-footer" style={{ marginTop: '1.5rem', display: 'flex', gap: '0.5rem', justifyContent: 'flex-end' }}>
-                    <button type="button" className="btn btn-secondary" onClick={() => setEditingSupervisor(null)}>إلغاء</button>
-                    <button type="submit" className="btn btn-primary">حفظ البيانات 💾</button>
-                  </div>
-                </form>
-              </div>
-            </div>
-          )}
-        </div>
-      )}
-
-
-
-
-
-      {/* CAR EXPENSES TAB */}
-      {activeTab === 'car-expenses' && (
-        <div className="car-expenses-container">
-
-          {/* Metrics Summary Row */}
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '1.5rem', marginBottom: '1.5rem' }}>
-            <div style={{
-              background: 'linear-gradient(135deg, rgba(239,68,68,0.15) 0%, rgba(220,38,38,0.08) 100%)',
-              border: '2px solid rgba(239,68,68,0.35)',
-              borderRadius: '20px', padding: '1.5rem',
-              position: 'relative', overflow: 'hidden'
-            }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', marginBottom: '0.5rem' }}>
-                <span style={{ fontSize: '1.5rem' }}>🚗</span>
-                <span style={{ fontSize: '0.85rem', fontWeight: 700, color: '#f87171', textTransform: 'uppercase' }}>إجمالي مصاريف السيارات</span>
-              </div>
-              <div style={{ fontSize: '2.2rem', fontWeight: 900, color: '#ef4444' }}>
-                {totalCarExpenses.toLocaleString('en-US', { minimumFractionDigits: 2 })}
-                <span style={{ fontSize: '1rem', fontWeight: 400, color: '#fca5a5', marginRight: '0.3rem' }}>ج.م</span>
-              </div>
-            </div>
-
-            <div style={{
-              background: 'linear-gradient(135deg, rgba(245,158,11,0.15) 0%, rgba(217,119,6,0.08) 100%)',
-              border: '2px solid rgba(245,158,11,0.35)',
-              borderRadius: '20px', padding: '1.5rem',
-              position: 'relative', overflow: 'hidden'
-            }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', marginBottom: '0.5rem' }}>
-                <span style={{ fontSize: '1.5rem' }}>📊</span>
-                <span style={{ fontSize: '0.85rem', fontWeight: 700, color: '#fbbf24' }}>عدد العمليات المسجلة</span>
-              </div>
-              <div style={{ fontSize: '2.2rem', fontWeight: 900, color: '#f59e0b' }}>
-                {carExpensesCount.toLocaleString('en-US')}
-                <span style={{ fontSize: '1rem', fontWeight: 400, color: '#fde68a', marginRight: '0.3rem' }}>حركة</span>
-              </div>
-            </div>
-
-            <div style={{
-              background: 'linear-gradient(135deg, rgba(59,130,246,0.15) 0%, rgba(37,99,235,0.08) 100%)',
-              border: '2px solid rgba(59,130,246,0.35)',
-              borderRadius: '20px', padding: '1.5rem',
-              position: 'relative', overflow: 'hidden'
-            }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', marginBottom: '0.5rem' }}>
-                <span style={{ fontSize: '1.5rem' }}>📈</span>
-                <span style={{ fontSize: '0.85rem', fontWeight: 700, color: '#60a5fa' }}>متوسط الحركة الواحدة</span>
-              </div>
-              <div style={{ fontSize: '2.2rem', fontWeight: 900, color: '#3b82f6' }}>
-                {averageCarExpense.toLocaleString('en-US', { minimumFractionDigits: 2 })}
-                <span style={{ fontSize: '1rem', fontWeight: 400, color: '#93c5fd', marginRight: '0.3rem' }}>ج.م</span>
-              </div>
-            </div>
-          </div>
-
-          <div className="panel" style={{ marginBottom: '1.5rem', overflow: 'hidden' }}>
-            <div className="panel-header">
-              <h3 className="panel-title">🚗 إدارة أسطول السيارات</h3>
-            </div>
-            <CarManagement onCarAdded={loadCarExpenses} onCarClick={(car) => loadCarLedger(car)} />
-          </div>
-
-          {/* CAR LEDGER MODAL POPUP */}
-          {selectedCarLedger && (
-            <div style={{
-              position: 'fixed',
-              top: 0, left: 0, right: 0, bottom: 0,
-              backgroundColor: 'rgba(15, 23, 42, 0.85)',
-              backdropFilter: 'blur(8px)',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              zIndex: 1200,
-              padding: '1rem'
-            }}>
-              <div style={{
-                background: 'linear-gradient(145deg, #1e293b 0%, #0f172a 100%)',
-                borderRadius: '24px',
-                maxWidth: '980px',
-                width: '100%',
-                maxHeight: '90vh',
-                overflowY: 'auto',
-                padding: '1.75rem',
-                border: '1px solid rgba(255, 255, 255, 0.12)',
-                boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.6)',
-                direction: 'rtl',
-                color: '#f8fafc'
-              }}>
-                {/* Modal Header */}
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.5rem', borderBottom: '1px solid #334155', paddingBottom: '1rem' }}>
-                  <div>
-                    <h2 style={{ margin: 0, fontSize: '1.4rem', color: '#f8fafc', fontWeight: '800', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                      📋 كشف الحساب التفصيلي للسيارة:
-                      <span style={{ background: '#0f172a', padding: '0.2rem 0.8rem', borderRadius: '10px', border: '1px solid #334155', color: '#60a5fa' }}>
-                        {selectedCarLedger.plate_letters ? `${selectedCarLedger.plate_letters} - ${selectedCarLedger.plate_numbers}` : selectedCarLedger.plate_number}
-                        {selectedCarLedger.driver_name ? ` (👤 السائق: ${selectedCarLedger.driver_name})` : ''}
-                      </span>
-                    </h2>
-                  </div>
-                  <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'center' }}>
-                    <button
-                      className="btn btn-secondary"
-                      style={{ padding: '0.5rem 1rem', fontSize: '0.85rem' }}
-                      onClick={() => {
-                        const printWin = window.open('', '_blank');
-                        if (!printWin) return alert('يرجى السماح بفتح النوافذ المنبثقة للطباعة');
-                        const printContent = `
+                      <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'center' }}>
+                        <button
+                          className="btn btn-secondary"
+                          style={{ padding: '0.5rem 1rem', fontSize: '0.85rem' }}
+                          onClick={() => {
+                            const printWin = window.open('', '_blank');
+                            if (!printWin) return alert('يرجى السماح بفتح النوافذ المنبثقة للطباعة');
+                            const printContent = `
                           <html dir="rtl">
                             <head>
                               <title>كشف حساب سيارة - ${selectedCarLedger.plate_number}</title>
@@ -5257,1114 +5289,820 @@ ${tx.notes ? `<div class="notes-box"><strong>ملاحظات:</strong>${tx.notes}
                             </body>
                           </html>
                         `;
-                        printWin.document.write(printContent);
-                        printWin.document.close();
-                        printWin.focus();
-                        setTimeout(() => printWin.print(), 500);
-                      }}
-                    >
-                      🖨️ طباعة كشف الحساب
-                    </button>
-                    <button
-                      onClick={() => setSelectedCarLedger(null)}
-                      style={{ background: 'none', border: 'none', fontSize: '1.6rem', cursor: 'pointer', color: '#94a3b8', fontWeight: 'bold' }}
-                    >
-                      ✕
-                    </button>
+                            printWin.document.write(printContent);
+                            printWin.document.close();
+                            printWin.focus();
+                            setTimeout(() => printWin.print(), 500);
+                          }}
+                        >
+                          🖨️ طباعة كشف الحساب
+                        </button>
+                        <button
+                          onClick={() => setSelectedCarLedger(null)}
+                          style={{ background: 'none', border: 'none', fontSize: '1.6rem', cursor: 'pointer', color: '#94a3b8', fontWeight: 'bold' }}
+                        >
+                          ✕
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Selected Vehicle Analytics Cards */}
+                    {(() => {
+                      const txs = carLedgerData || [];
+                      const totalAmt = txs.reduce((sum, t) => sum + (Number(t.amount) || 0), 0);
+                      const gasAmt = txs.filter(t => t.withdrawal_sub_type === 'car_gas').reduce((sum, t) => sum + (Number(t.amount) || 0), 0);
+                      const oilAmt = txs.filter(t => t.withdrawal_sub_type === 'car_oil').reduce((sum, t) => sum + (Number(t.amount) || 0), 0);
+                      const otherAmt = txs.filter(t => t.withdrawal_sub_type !== 'car_gas' && t.withdrawal_sub_type !== 'car_oil').reduce((sum, t) => sum + (Number(t.amount) || 0), 0);
+                      const avgAmt = txs.length > 0 ? (totalAmt / txs.length) : 0;
+
+                      return (
+                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: '1rem', marginBottom: '1.5rem' }}>
+                          <div style={{ background: 'rgba(239,68,68,0.12)', border: '1px solid rgba(239,68,68,0.3)', padding: '1rem', borderRadius: '14px', textAlign: 'center' }}>
+                            <div style={{ fontSize: '0.8rem', color: '#fca5a5', marginBottom: '0.2rem', fontWeight: 'bold' }}>💳 إجمالي المصاريف</div>
+                            <div style={{ fontSize: '1.3rem', fontWeight: '900', color: '#f87171' }}>{totalAmt.toLocaleString('en-US')} <small style={{ fontSize: '0.75rem' }}>ج.م</small></div>
+                          </div>
+                          <div style={{ background: 'rgba(245,158,11,0.12)', border: '1px solid rgba(245,158,11,0.3)', padding: '1rem', borderRadius: '14px', textAlign: 'center' }}>
+                            <div style={{ fontSize: '0.8rem', color: '#fde047', marginBottom: '0.2rem', fontWeight: 'bold' }}>⛽ إجمالي الجاز</div>
+                            <div style={{ fontSize: '1.3rem', fontWeight: '900', color: '#fb923c' }}>{gasAmt.toLocaleString('en-US')} <small style={{ fontSize: '0.75rem' }}>ج.م</small></div>
+                          </div>
+                          <div style={{ background: 'rgba(16,185,129,0.12)', border: '1px solid rgba(16,185,129,0.3)', padding: '1rem', borderRadius: '14px', textAlign: 'center' }}>
+                            <div style={{ fontSize: '0.8rem', color: '#86efac', marginBottom: '0.2rem', fontWeight: 'bold' }}>🛢️ الزيت والصيانة</div>
+                            <div style={{ fontSize: '1.3rem', fontWeight: '900', color: '#4ade80' }}>{oilAmt.toLocaleString('en-US')} <small style={{ fontSize: '0.75rem' }}>ج.م</small></div>
+                          </div>
+                          <div style={{ background: 'rgba(124,58,237,0.12)', border: '1px solid rgba(124,58,237,0.3)', padding: '1rem', borderRadius: '14px', textAlign: 'center' }}>
+                            <div style={{ fontSize: '0.8rem', color: '#c4b5fd', marginBottom: '0.2rem', fontWeight: 'bold' }}>🔧 مصاريف أخرى</div>
+                            <div style={{ fontSize: '1.3rem', fontWeight: '900', color: '#a78bfa' }}>{otherAmt.toLocaleString('en-US')} <small style={{ fontSize: '0.75rem' }}>ج.م</small></div>
+                          </div>
+                          <div style={{ background: 'rgba(59,130,246,0.12)', border: '1px solid rgba(59,130,246,0.3)', padding: '1rem', borderRadius: '14px', textAlign: 'center' }}>
+                            <div style={{ fontSize: '0.8rem', color: '#93c5fd', marginBottom: '0.2rem', fontWeight: 'bold' }}>📈 متوسط الحركة ({txs.length})</div>
+                            <div style={{ fontSize: '1.3rem', fontWeight: '900', color: '#60a5fa' }}>{avgAmt.toLocaleString('en-US', { maximumFractionDigits: 0 })} <small style={{ fontSize: '0.75rem' }}>ج.م</small></div>
+                          </div>
+                        </div>
+                      );
+                    })()}
+
+                    {carLedgerLoading ? (
+                      <div style={{ padding: '3rem', textAlign: 'center', fontSize: '1.1rem', color: '#94a3b8' }}>جاري تحميل كشف مصاريف السيارة... ⏳</div>
+                    ) : (
+                      <div className="table-container" style={{ margin: 0, borderRadius: '14px', border: '1px solid #334155' }}>
+                        <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'right' }}>
+                          <thead>
+                            <tr style={{ background: '#0f172a', color: '#f8fafc', borderBottom: '2px solid #334155' }}>
+                              <th style={{ padding: '0.75rem', textAlign: 'center' }}>رقم المعاملة</th>
+                              <th style={{ padding: '0.75rem', textAlign: 'center' }}>التاريخ والوقت</th>
+                              <th style={{ padding: '0.75rem', textAlign: 'center' }}>بند الصرف</th>
+                              <th style={{ padding: '0.75rem', textAlign: 'center' }}>المبلغ المنصرف</th>
+                              <th style={{ padding: '0.75rem', textAlign: 'center' }}>المندوب / السائق</th>
+                              <th style={{ padding: '0.75rem', textAlign: 'center' }}>التوكيل التابع له</th>
+                              <th style={{ padding: '0.75rem', textAlign: 'center' }}>المشرف المسؤول</th>
+                              <th style={{ padding: '0.75rem', textAlign: 'center' }}>مسجل الحركة</th>
+                              <th style={{ padding: '0.75rem', textAlign: 'center' }}>الملاحظات</th>
+                              <th style={{ padding: '0.75rem', textAlign: 'center' }}>الإجراءات</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {!carLedgerData || carLedgerData.length === 0 ? (
+                              <tr><td colSpan="10" style={{ textAlign: 'center', padding: '2.5rem', color: '#94a3b8' }}>لا توجد مصاريف أو عمليات مسجلة لهذه السيارة حتى الآن.</td></tr>
+                            ) : (
+                              carLedgerData.map((tx, idx) => (
+                                <tr key={tx.id || idx} style={{ borderBottom: '1px solid #334155', background: idx % 2 === 0 ? 'rgba(255,255,255,0.02)' : 'transparent' }}>
+                                  <td style={{ padding: '0.75rem', textAlign: 'center', fontWeight: 'bold' }}><strong>TX-{String(tx.id).padStart(6, '0')}</strong></td>
+                                  <td style={{ padding: '0.75rem', textAlign: 'center' }}>{new Date(tx.date).toLocaleString('en-US')}</td>
+                                  <td style={{ padding: '0.75rem', textAlign: 'center' }}>
+                                    <span className={`badge ${tx.withdrawal_sub_type === 'car_gas' ? 'badge-warning' : tx.withdrawal_sub_type === 'car_oil' ? 'badge-wholesale' : 'badge-retail'}`} style={{ fontWeight: 'bold' }}>
+                                      {tx.withdrawal_sub_type === 'car_gas' ? '⛽ جاز' : tx.withdrawal_sub_type === 'car_oil' ? '🛢️ زيت/صيانة' : '🔧 مصاريف أخرى'}
+                                    </span>
+                                  </td>
+                                  <td style={{ padding: '0.75rem', textAlign: 'center', color: '#f87171', fontWeight: '900', fontSize: '1.05rem' }}>
+                                    -{Number(tx.amount).toLocaleString('en-US', { minimumFractionDigits: 2 })} ج.م
+                                  </td>
+                                  <td style={{ padding: '0.75rem', textAlign: 'center' }}>{tx.rep_name ? <strong>{tx.rep_name} <small style={{ color: '#94a3b8' }}>({tx.rep_code})</small></strong> : (selectedCarLedger.driver_name || '— (صرف مباشر)')}</td>
+                                  <td style={{ padding: '0.75rem', textAlign: 'center' }}>{tx.agency_name || '—'}</td>
+                                  <td style={{ padding: '0.75rem', textAlign: 'center' }}>{tx.supervisor_name || '—'}</td>
+                                  <td style={{ padding: '0.75rem', textAlign: 'center' }}>{tx.creator_name || '—'}</td>
+                                  <td style={{ padding: '0.75rem', maxWidth: '200px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: '#94a3b8' }} title={tx.notes}>
+                                    {tx.notes || '—'}
+                                  </td>
+                                  <td style={{ padding: '0.75rem', whiteSpace: 'nowrap', textAlign: 'center' }}>
+                                    <div style={{ display: 'flex', gap: '0.35rem', justifyContent: 'center' }}>
+                                      <button
+                                        className="btn btn-secondary btn-sm"
+                                        onClick={() => handlePrintReceipt(tx)}
+                                        title="طباعة إيصال الصرف"
+                                        style={{ padding: '0.25rem 0.5rem', fontSize: '0.75rem', background: '#0284c7', color: '#fff', border: 'none' }}
+                                      >
+                                        🖨️ طباعة
+                                      </button>
+                                      <button
+                                        className="btn btn-secondary btn-sm"
+                                        onClick={() => { setSelectedCarLedger(null); setEditingTx(tx); }}
+                                        title="تعديل المعاملة"
+                                        style={{ padding: '0.25rem 0.5rem', fontSize: '0.75rem', background: '#3b82f6', color: '#fff', border: 'none' }}
+                                      >
+                                        ✏️ تعديل
+                                      </button>
+                                      {currentUser?.role === 'manager' && (
+                                        <button
+                                          className="btn btn-secondary btn-sm"
+                                          onClick={() => handleDeleteCarTx(tx)}
+                                          title="حذف المعاملة"
+                                          style={{ padding: '0.25rem 0.5rem', fontSize: '0.75rem', background: '#ef4444', color: '#fff', border: 'none' }}
+                                        >
+                                          🗑️ حذف
+                                        </button>
+                                      )}
+                                    </div>
+                                  </td>
+                                </tr>
+                              ))
+                            )}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {/* Analytical Breakdowns */}
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '1.5rem', marginBottom: '1.5rem' }}>
+                {/* By Expense Sub-type */}
+                <div className="panel">
+                  <div className="panel-header">
+                    <h3 className="panel-title">⛽ التوزيع حسب بند المصروف</h3>
+                  </div>
+                  <div style={{ padding: '1rem 0' }}>
+                    {subTypeBreakdown.length === 0 ? (
+                      <div style={{ textAlign: 'center', color: 'var(--text-muted)', padding: '1rem' }}>لا توجد بيانات للبنود الفرعية</div>
+                    ) : (
+                      subTypeBreakdown.map(item => {
+                        const max = Math.max(...subTypeBreakdown.map(i => i.total), 1);
+                        const pct = (item.total / max) * 100;
+                        return (
+                          <div key={item.name} style={{ marginBottom: '1rem' }}>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.88rem' }}>
+                              <span>{item.name}</span>
+                              <strong style={{ color: '#ec4899' }}>{item.total.toLocaleString()} ج.م</strong>
+                            </div>
+                            <div style={{ width: '100%', height: '8px', background: 'rgba(255,255,255,0.04)', borderRadius: '4px', marginTop: '0.4rem', overflow: 'hidden' }}>
+                              <div style={{ width: `${pct}%`, height: '100%', background: 'linear-gradient(90deg, #ec4899, #f472b6)', borderRadius: '4px' }} />
+                            </div>
+                          </div>
+                        );
+                      })
+                    )}
                   </div>
                 </div>
 
-                {/* Selected Vehicle Analytics Cards */}
-                {(() => {
-                  const txs = carLedgerData || [];
-                  const totalAmt = txs.reduce((sum, t) => sum + (Number(t.amount) || 0), 0);
-                  const gasAmt = txs.filter(t => t.withdrawal_sub_type === 'car_gas').reduce((sum, t) => sum + (Number(t.amount) || 0), 0);
-                  const oilAmt = txs.filter(t => t.withdrawal_sub_type === 'car_oil').reduce((sum, t) => sum + (Number(t.amount) || 0), 0);
-                  const otherAmt = txs.filter(t => t.withdrawal_sub_type !== 'car_gas' && t.withdrawal_sub_type !== 'car_oil').reduce((sum, t) => sum + (Number(t.amount) || 0), 0);
-                  const avgAmt = txs.length > 0 ? (totalAmt / txs.length) : 0;
+                {/* By Agency */}
+                <div className="panel">
+                  <div className="panel-header">
+                    <h3 className="panel-title">🏢 التوزيع حسب التوكيلات</h3>
+                  </div>
+                  <div style={{ padding: '1rem 0' }}>
+                    {agencyBreakdown.length === 0 ? (
+                      <div style={{ textAlign: 'center', color: 'var(--text-muted)', padding: '1rem' }}>لا توجد بيانات للتوكيلات</div>
+                    ) : (
+                      agencyBreakdown.map(agency => {
+                        const max = Math.max(...agencyBreakdown.map(a => a.total), 1);
+                        const pct = (agency.total / max) * 100;
+                        return (
+                          <div key={agency.id} style={{ marginBottom: '1rem' }}>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.88rem' }}>
+                              <span>{agency.name}</span>
+                              <strong style={{ color: '#ef4444' }}>{agency.total.toLocaleString()} ج.م</strong>
+                            </div>
+                            <div style={{ width: '100%', height: '8px', background: 'rgba(255,255,255,0.04)', borderRadius: '4px', marginTop: '0.4rem', overflow: 'hidden' }}>
+                              <div style={{ width: `${pct}%`, height: '100%', background: 'linear-gradient(90deg, #ef4444, #f87171)', borderRadius: '4px' }} />
+                            </div>
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
+                </div>
 
-                  return (
-                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: '1rem', marginBottom: '1.5rem' }}>
-                      <div style={{ background: 'rgba(239,68,68,0.12)', border: '1px solid rgba(239,68,68,0.3)', padding: '1rem', borderRadius: '14px', textAlign: 'center' }}>
-                        <div style={{ fontSize: '0.8rem', color: '#fca5a5', marginBottom: '0.2rem', fontWeight: 'bold' }}>💳 إجمالي المصاريف</div>
-                        <div style={{ fontSize: '1.3rem', fontWeight: '900', color: '#f87171' }}>{totalAmt.toLocaleString('en-US')} <small style={{ fontSize: '0.75rem' }}>ج.م</small></div>
-                      </div>
-                      <div style={{ background: 'rgba(245,158,11,0.12)', border: '1px solid rgba(245,158,11,0.3)', padding: '1rem', borderRadius: '14px', textAlign: 'center' }}>
-                        <div style={{ fontSize: '0.8rem', color: '#fde047', marginBottom: '0.2rem', fontWeight: 'bold' }}>⛽ إجمالي الجاز</div>
-                        <div style={{ fontSize: '1.3rem', fontWeight: '900', color: '#fb923c' }}>{gasAmt.toLocaleString('en-US')} <small style={{ fontSize: '0.75rem' }}>ج.م</small></div>
-                      </div>
-                      <div style={{ background: 'rgba(16,185,129,0.12)', border: '1px solid rgba(16,185,129,0.3)', padding: '1rem', borderRadius: '14px', textAlign: 'center' }}>
-                        <div style={{ fontSize: '0.8rem', color: '#86efac', marginBottom: '0.2rem', fontWeight: 'bold' }}>🛢️ الزيت والصيانة</div>
-                        <div style={{ fontSize: '1.3rem', fontWeight: '900', color: '#4ade80' }}>{oilAmt.toLocaleString('en-US')} <small style={{ fontSize: '0.75rem' }}>ج.م</small></div>
-                      </div>
-                      <div style={{ background: 'rgba(124,58,237,0.12)', border: '1px solid rgba(124,58,237,0.3)', padding: '1rem', borderRadius: '14px', textAlign: 'center' }}>
-                        <div style={{ fontSize: '0.8rem', color: '#c4b5fd', marginBottom: '0.2rem', fontWeight: 'bold' }}>🔧 مصاريف أخرى</div>
-                        <div style={{ fontSize: '1.3rem', fontWeight: '900', color: '#a78bfa' }}>{otherAmt.toLocaleString('en-US')} <small style={{ fontSize: '0.75rem' }}>ج.م</small></div>
-                      </div>
-                      <div style={{ background: 'rgba(59,130,246,0.12)', border: '1px solid rgba(59,130,246,0.3)', padding: '1rem', borderRadius: '14px', textAlign: 'center' }}>
-                        <div style={{ fontSize: '0.8rem', color: '#93c5fd', marginBottom: '0.2rem', fontWeight: 'bold' }}>📈 متوسط الحركة ({txs.length})</div>
-                        <div style={{ fontSize: '1.3rem', fontWeight: '900', color: '#60a5fa' }}>{avgAmt.toLocaleString('en-US', { maximumFractionDigits: 0 })} <small style={{ fontSize: '0.75rem' }}>ج.م</small></div>
-                      </div>
-                    </div>
-                  );
-                })()}
+                {/* By Supervisor */}
+                <div className="panel">
+                  <div className="panel-header">
+                    <h3 className="panel-title">👔 التوزيع حسب المشرفين</h3>
+                  </div>
+                  <div style={{ padding: '1rem 0' }}>
+                    {supervisorBreakdown.length === 0 ? (
+                      <div style={{ textAlign: 'center', color: 'var(--text-muted)', padding: '1rem' }}>لا توجد بيانات للمشرفين</div>
+                    ) : (
+                      supervisorBreakdown.map(sup => {
+                        const max = Math.max(...supervisorBreakdown.map(s => s.total), 1);
+                        const pct = (sup.total / max) * 100;
+                        return (
+                          <div key={sup.id} style={{ marginBottom: '1rem' }}>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.88rem' }}>
+                              <span>{sup.name}</span>
+                              <strong style={{ color: '#f59e0b' }}>{sup.total.toLocaleString()} ج.م</strong>
+                            </div>
+                            <div style={{ width: '100%', height: '8px', background: 'rgba(255,255,255,0.04)', borderRadius: '4px', marginTop: '0.4rem', overflow: 'hidden' }}>
+                              <div style={{ width: `${pct}%`, height: '100%', background: 'linear-gradient(90deg, #f59e0b, #fbbf24)', borderRadius: '4px' }} />
+                            </div>
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
+                </div>
 
-                {carLedgerLoading ? (
-                  <div style={{ padding: '3rem', textAlign: 'center', fontSize: '1.1rem', color: '#94a3b8' }}>جاري تحميل كشف مصاريف السيارة... ⏳</div>
-                ) : (
-                  <div className="table-container" style={{ margin: 0, borderRadius: '14px', border: '1px solid #334155' }}>
-                    <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'right' }}>
+                {/* Top Representatives */}
+                <div className="panel">
+                  <div className="panel-header">
+                    <h3 className="panel-title">👥 المناديب الأكثر صرفاً</h3>
+                  </div>
+                  <div style={{ padding: '1rem 0' }}>
+                    {repBreakdown.length === 0 ? (
+                      <div style={{ textAlign: 'center', color: 'var(--text-muted)', padding: '1rem' }}>لا توجد بيانات للمناديب</div>
+                    ) : (
+                      repBreakdown.slice(0, 5).map(rep => {
+                        const max = Math.max(...repBreakdown.map(r => r.total), 1);
+                        const pct = (rep.total / max) * 100;
+                        return (
+                          <div key={rep.id} style={{ marginBottom: '1rem' }}>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.88rem' }}>
+                              <span>{rep.name} <small style={{ color: 'var(--text-muted)' }}>({rep.code})</small></span>
+                              <strong style={{ color: '#3b82f6' }}>{rep.total.toLocaleString()} ج.م</strong>
+                            </div>
+                            <div style={{ width: '100%', height: '8px', background: 'rgba(255,255,255,0.04)', borderRadius: '4px', marginTop: '0.4rem', overflow: 'hidden' }}>
+                              <div style={{ width: `${pct}%`, height: '100%', background: 'linear-gradient(90deg, #3b82f6, #60a5fa)', borderRadius: '4px' }} />
+                            </div>
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              {/* Filters Panel */}
+              <div className="panel" style={{ marginBottom: '1.5rem' }}>
+                <div className="panel-header">
+                  <h3 className="panel-title">🔍 فلترة مصاريف السيارات</h3>
+                </div>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', gap: '1rem', marginTop: '1rem' }}>
+                  <div className="form-group">
+                    <label>السيارة</label>
+                    <select
+                      value={carFilters.carId || ''}
+                      onChange={(e) => setCarFilters({ ...carFilters, carId: e.target.value })}
+                    >
+                      <option value="">كل السيارات</option>
+                      {carsList.map(c => (
+                        <option key={c.id} value={c.id}>
+                          {c.plate_letters && c.plate_numbers ? `${c.plate_letters} - ${c.plate_numbers}` : c.plate_number}
+                          {c.driver_name ? ` — 👤 ${c.driver_name}` : ''}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="form-group">
+                    <label>بند الصرف الفرعي</label>
+                    <select
+                      value={carFilters.subType || ''}
+                      onChange={(e) => setCarFilters({ ...carFilters, subType: e.target.value })}
+                    >
+                      <option value="">كل البنود الفرعية</option>
+                      <option value="car_gas">⛽ جاز</option>
+                      <option value="car_oil">🛢️ زيت</option>
+                      <option value="car_other">🔧 مصاريف أخرى</option>
+                      <option value="car">🚗 عام (غير مصنف)</option>
+                    </select>
+                  </div>
+
+                  <div className="form-group">
+                    <label>التوكيل</label>
+                    <select
+                      value={carFilters.agencyId}
+                      onChange={(e) => setCarFilters({ ...carFilters, agencyId: e.target.value })}
+                    >
+                      <option value="">كل التوكيلات</option>
+                      {agencies.map(a => (
+                        <option key={a.id} value={a.id}>{a.name}</option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="form-group">
+                    <label>المشرف</label>
+                    <select
+                      value={carFilters.supervisorId}
+                      onChange={(e) => setCarFilters({ ...carFilters, supervisorId: e.target.value })}
+                    >
+                      <option value="">كل المشرفين</option>
+                      {supervisors.map(s => (
+                        <option key={s.id} value={s.id}>{s.name}</option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="form-group">
+                    <label>المندوب</label>
+                    <select
+                      value={carFilters.repId}
+                      onChange={(e) => setCarFilters({ ...carFilters, repId: e.target.value })}
+                    >
+                      <option value="">كل المناديب</option>
+                      {reps.map(r => (
+                        <option key={r.id} value={r.id}>{r.name}</option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="form-group">
+                    <label>من تاريخ</label>
+                    <input
+                      type="date"
+                      value={carFilters.startDate}
+                      onChange={(e) => setCarFilters({ ...carFilters, startDate: e.target.value })}
+                    />
+                  </div>
+
+                  <div className="form-group">
+                    <label>إلى تاريخ</label>
+                    <input
+                      type="date"
+                      value={carFilters.endDate}
+                      onChange={(e) => setCarFilters({ ...carFilters, endDate: e.target.value })}
+                    />
+                  </div>
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: '1rem' }}>
+                  <button
+                    className="btn btn-secondary"
+                    onClick={() => setCarFilters({ carId: '', repId: '', supervisorId: '', agencyId: '', startDate: '', endDate: '', subType: '' })}
+                  >
+                    إعادة تعيين الفلاتر
+                  </button>
+                </div>
+              </div>
+
+              {/* Table Log */}
+              <div className="panel">
+                <div className="panel-header">
+                  <h3 className="panel-title">📃 سجل مصاريف السيارات التفصيلي</h3>
+                </div>
+                <div className="table-container" style={{ marginTop: '1rem' }}>
+                  {filteredCarExpenses.length === 0 ? (
+                    <div className="no-data-msg">لا توجد عمليات صرف للسيارات مطابقة للفلاتر حالياً.</div>
+                  ) : (
+                    <table>
                       <thead>
-                        <tr style={{ background: '#0f172a', color: '#f8fafc', borderBottom: '2px solid #334155' }}>
-                          <th style={{ padding: '0.75rem', textAlign: 'center' }}>رقم المعاملة</th>
-                          <th style={{ padding: '0.75rem', textAlign: 'center' }}>التاريخ والوقت</th>
-                          <th style={{ padding: '0.75rem', textAlign: 'center' }}>بند الصرف</th>
-                          <th style={{ padding: '0.75rem', textAlign: 'center' }}>المبلغ المنصرف</th>
-                          <th style={{ padding: '0.75rem', textAlign: 'center' }}>المندوب / السائق</th>
-                          <th style={{ padding: '0.75rem', textAlign: 'center' }}>التوكيل التابع له</th>
-                          <th style={{ padding: '0.75rem', textAlign: 'center' }}>المشرف المسؤول</th>
-                          <th style={{ padding: '0.75rem', textAlign: 'center' }}>مسجل الحركة</th>
-                          <th style={{ padding: '0.75rem', textAlign: 'center' }}>الملاحظات</th>
-                          <th style={{ padding: '0.75rem', textAlign: 'center' }}>الإجراءات</th>
+                        <tr>
+                          <th>التاريخ والوقت</th>
+                          <th>السيارة</th>
+                          <th>المندوب / جهة الصرف</th>
+                          <th>المشرف</th>
+                          <th>التوكيل</th>
+                          <th>بند الصرف</th>
+                          <th>المبلغ</th>
+                          <th>ملاحظات الصرف</th>
+                          {currentUser?.role === 'manager' && <th style={{ textAlign: 'center' }}>الإجراءات</th>}
                         </tr>
                       </thead>
                       <tbody>
-                        {!carLedgerData || carLedgerData.length === 0 ? (
-                          <tr><td colSpan="10" style={{ textAlign: 'center', padding: '2.5rem', color: '#94a3b8' }}>لا توجد مصاريف أو عمليات مسجلة لهذه السيارة حتى الآن.</td></tr>
-                        ) : (
-                          carLedgerData.map((tx, idx) => (
-                            <tr key={tx.id || idx} style={{ borderBottom: '1px solid #334155', background: idx % 2 === 0 ? 'rgba(255,255,255,0.02)' : 'transparent' }}>
-                              <td style={{ padding: '0.75rem', textAlign: 'center', fontWeight: 'bold' }}><strong>TX-{String(tx.id).padStart(6, '0')}</strong></td>
-                              <td style={{ padding: '0.75rem', textAlign: 'center' }}>{new Date(tx.date).toLocaleString('en-US')}</td>
-                              <td style={{ padding: '0.75rem', textAlign: 'center' }}>
-                                <span className={`badge ${tx.withdrawal_sub_type === 'car_gas' ? 'badge-warning' : tx.withdrawal_sub_type === 'car_oil' ? 'badge-wholesale' : 'badge-retail'}`} style={{ fontWeight: 'bold' }}>
-                                  {tx.withdrawal_sub_type === 'car_gas' ? '⛽ جاز' : tx.withdrawal_sub_type === 'car_oil' ? '🛢️ زيت/صيانة' : '🔧 مصاريف أخرى'}
+                        {filteredCarExpenses.map(tx => {
+                          const rep = reps.find(r => r.id === tx.rep_id);
+                          const agency = agencies.find(a => a.id === (tx.agency_id || rep?.agency_id));
+                          const supervisor = supervisors.find(s => s.id === rep?.supervisor_id);
+                          const car = carsList.find(c => c.id === tx.car_id);
+                          const carDisplay = tx.car_plate_number || (car ? (car.plate_letters && car.plate_numbers ? `${car.plate_letters} - ${car.plate_numbers}` : car.plate_number) : null);
+                          return (
+                            <tr key={tx.id}>
+                              <td>{new Date(tx.date).toLocaleString('en-US')}</td>
+                              <td><strong>{carDisplay ? `🚗 ${carDisplay}` : '—'}</strong></td>
+                              <td><strong>{rep ? `${rep.name} (${rep.code})` : '💸 صرف مباشر'}</strong></td>
+                              <td>{supervisor ? supervisor.name : '—'}</td>
+                              <td>{agency ? agency.name : '—'}</td>
+                              <td>
+                                <span style={{ fontWeight: 'bold', color: 'var(--warning)' }}>
+                                  {tx.withdrawal_sub_type === 'car_gas' ? '⛽ جاز'
+                                    : tx.withdrawal_sub_type === 'car_oil' ? '🛢️ زيت'
+                                      : tx.withdrawal_sub_type === 'car_other' ? '🔧 مصاريف أخرى'
+                                        : '🚗 عام'}
                                 </span>
                               </td>
-                              <td style={{ padding: '0.75rem', textAlign: 'center', color: '#f87171', fontWeight: '900', fontSize: '1.05rem' }}>
+                              <td style={{ color: 'var(--danger)', fontWeight: 800 }}>
                                 -{Number(tx.amount).toLocaleString('en-US', { minimumFractionDigits: 2 })} ج.م
                               </td>
-                              <td style={{ padding: '0.75rem', textAlign: 'center' }}>{tx.rep_name ? <strong>{tx.rep_name} <small style={{ color: '#94a3b8' }}>({tx.rep_code})</small></strong> : (selectedCarLedger.driver_name || '— (صرف مباشر)')}</td>
-                              <td style={{ padding: '0.75rem', textAlign: 'center' }}>{tx.agency_name || '—'}</td>
-                              <td style={{ padding: '0.75rem', textAlign: 'center' }}>{tx.supervisor_name || '—'}</td>
-                              <td style={{ padding: '0.75rem', textAlign: 'center' }}>{tx.creator_name || '—'}</td>
-                              <td style={{ padding: '0.75rem', maxWidth: '200px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: '#94a3b8' }} title={tx.notes}>
-                                {tx.notes || '—'}
-                              </td>
-                              <td style={{ padding: '0.75rem', whiteSpace: 'nowrap', textAlign: 'center' }}>
-                                <div style={{ display: 'flex', gap: '0.35rem', justifyContent: 'center' }}>
-                                  <button
-                                    className="btn btn-secondary btn-sm"
-                                    onClick={() => handlePrintReceipt(tx)}
-                                    title="طباعة إيصال الصرف"
-                                    style={{ padding: '0.25rem 0.5rem', fontSize: '0.75rem', background: '#0284c7', color: '#fff', border: 'none' }}
-                                  >
-                                    🖨️ طباعة
-                                  </button>
-                                  <button
-                                    className="btn btn-secondary btn-sm"
-                                    onClick={() => { setSelectedCarLedger(null); setEditingTx(tx); }}
-                                    title="تعديل المعاملة"
-                                    style={{ padding: '0.25rem 0.5rem', fontSize: '0.75rem', background: '#3b82f6', color: '#fff', border: 'none' }}
-                                  >
-                                    ✏️ تعديل
-                                  </button>
-                                  {currentUser?.role === 'manager' && (
+                              <td style={{ maxWidth: '300px', fontSize: '0.85rem' }}>{tx.notes || '—'}</td>
+                              {currentUser?.role === 'manager' && (
+                                <td style={{ textAlign: 'center', whiteSpace: 'nowrap' }}>
+                                  <div style={{ display: 'flex', gap: '0.35rem', justifyContent: 'center' }}>
                                     <button
                                       className="btn btn-secondary btn-sm"
-                                      onClick={() => handleDeleteCarTx(tx)}
-                                      title="حذف المعاملة"
+                                      style={{ padding: '0.25rem 0.5rem', fontSize: '0.75rem', background: '#3b82f6', color: '#fff', border: 'none' }}
+                                      onClick={() => {
+                                        setEditingTx({
+                                          ...tx,
+                                          car_id: tx.car_id || '',
+                                          denominations: {
+                                            denom_200: tx.denom_200 || 0,
+                                            denom_100: tx.denom_100 || 0,
+                                            denom_50: tx.denom_50 || 0,
+                                            denom_20: tx.denom_20 || 0,
+                                            denom_10: tx.denom_10 || 0,
+                                            denom_5: tx.denom_5 || 0,
+                                            denom_1: tx.denom_1 || 0
+                                          }
+                                        });
+                                        setEditError('');
+                                        setEditSuccess('');
+                                      }}
+                                      title="تعديل الحركة وتعيين السيارة"
+                                    >
+                                      ✏️ تعديل
+                                    </button>
+                                    <button
+                                      className="btn btn-secondary btn-sm"
                                       style={{ padding: '0.25rem 0.5rem', fontSize: '0.75rem', background: '#ef4444', color: '#fff', border: 'none' }}
+                                      onClick={() => handleDeleteTransaction(tx.id)}
+                                      title="حذف الحركة"
                                     >
                                       🗑️ حذف
                                     </button>
-                                  )}
-                                </div>
-                              </td>
+                                  </div>
+                                </td>
+                              )}
                             </tr>
-                          ))
-                        )}
+                          );
+                        })}
                       </tbody>
                     </table>
-                  </div>
-                )}
+                  )}
+                </div>
               </div>
+
             </div>
           )}
 
-          {/* Analytical Breakdowns */}
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '1.5rem', marginBottom: '1.5rem' }}>
-            {/* By Expense Sub-type */}
-            <div className="panel">
+          {/* ATTENDANCE & ZKTECO TAB */}
+          {activeTab === 'attendance' && (
+            <AttendanceManagement />
+          )}
+
+          {/* NEW TRANSACTION TAB */}
+          {activeTab === 'new-tx' && (
+            <div className="panel" style={{ maxWidth: '600px', margin: '0 auto' }}>
               <div className="panel-header">
-                <h3 className="panel-title">⛽ التوزيع حسب بند المصروف</h3>
-              </div>
-              <div style={{ padding: '1rem 0' }}>
-                {subTypeBreakdown.length === 0 ? (
-                  <div style={{ textAlign: 'center', color: 'var(--text-muted)', padding: '1rem' }}>لا توجد بيانات للبنود الفرعية</div>
-                ) : (
-                  subTypeBreakdown.map(item => {
-                    const max = Math.max(...subTypeBreakdown.map(i => i.total), 1);
-                    const pct = (item.total / max) * 100;
-                    return (
-                      <div key={item.name} style={{ marginBottom: '1rem' }}>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.88rem' }}>
-                          <span>{item.name}</span>
-                          <strong style={{ color: '#ec4899' }}>{item.total.toLocaleString()} ج.م</strong>
-                        </div>
-                        <div style={{ width: '100%', height: '8px', background: 'rgba(255,255,255,0.04)', borderRadius: '4px', marginTop: '0.4rem', overflow: 'hidden' }}>
-                          <div style={{ width: `${pct}%`, height: '100%', background: 'linear-gradient(90deg, #ec4899, #f472b6)', borderRadius: '4px' }} />
-                        </div>
-                      </div>
-                    );
-                  })
-                )}
-              </div>
-            </div>
-
-            {/* By Agency */}
-            <div className="panel">
-              <div className="panel-header">
-                <h3 className="panel-title">🏢 التوزيع حسب التوكيلات</h3>
-              </div>
-              <div style={{ padding: '1rem 0' }}>
-                {agencyBreakdown.length === 0 ? (
-                  <div style={{ textAlign: 'center', color: 'var(--text-muted)', padding: '1rem' }}>لا توجد بيانات للتوكيلات</div>
-                ) : (
-                  agencyBreakdown.map(agency => {
-                    const max = Math.max(...agencyBreakdown.map(a => a.total), 1);
-                    const pct = (agency.total / max) * 100;
-                    return (
-                      <div key={agency.id} style={{ marginBottom: '1rem' }}>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.88rem' }}>
-                          <span>{agency.name}</span>
-                          <strong style={{ color: '#ef4444' }}>{agency.total.toLocaleString()} ج.م</strong>
-                        </div>
-                        <div style={{ width: '100%', height: '8px', background: 'rgba(255,255,255,0.04)', borderRadius: '4px', marginTop: '0.4rem', overflow: 'hidden' }}>
-                          <div style={{ width: `${pct}%`, height: '100%', background: 'linear-gradient(90deg, #ef4444, #f87171)', borderRadius: '4px' }} />
-                        </div>
-                      </div>
-                    );
-                  })
-                )}
-              </div>
-            </div>
-
-            {/* By Supervisor */}
-            <div className="panel">
-              <div className="panel-header">
-                <h3 className="panel-title">👔 التوزيع حسب المشرفين</h3>
-              </div>
-              <div style={{ padding: '1rem 0' }}>
-                {supervisorBreakdown.length === 0 ? (
-                  <div style={{ textAlign: 'center', color: 'var(--text-muted)', padding: '1rem' }}>لا توجد بيانات للمشرفين</div>
-                ) : (
-                  supervisorBreakdown.map(sup => {
-                    const max = Math.max(...supervisorBreakdown.map(s => s.total), 1);
-                    const pct = (sup.total / max) * 100;
-                    return (
-                      <div key={sup.id} style={{ marginBottom: '1rem' }}>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.88rem' }}>
-                          <span>{sup.name}</span>
-                          <strong style={{ color: '#f59e0b' }}>{sup.total.toLocaleString()} ج.م</strong>
-                        </div>
-                        <div style={{ width: '100%', height: '8px', background: 'rgba(255,255,255,0.04)', borderRadius: '4px', marginTop: '0.4rem', overflow: 'hidden' }}>
-                          <div style={{ width: `${pct}%`, height: '100%', background: 'linear-gradient(90deg, #f59e0b, #fbbf24)', borderRadius: '4px' }} />
-                        </div>
-                      </div>
-                    );
-                  })
-                )}
-              </div>
-            </div>
-
-            {/* Top Representatives */}
-            <div className="panel">
-              <div className="panel-header">
-                <h3 className="panel-title">👥 المناديب الأكثر صرفاً</h3>
-              </div>
-              <div style={{ padding: '1rem 0' }}>
-                {repBreakdown.length === 0 ? (
-                  <div style={{ textAlign: 'center', color: 'var(--text-muted)', padding: '1rem' }}>لا توجد بيانات للمناديب</div>
-                ) : (
-                  repBreakdown.slice(0, 5).map(rep => {
-                    const max = Math.max(...repBreakdown.map(r => r.total), 1);
-                    const pct = (rep.total / max) * 100;
-                    return (
-                      <div key={rep.id} style={{ marginBottom: '1rem' }}>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.88rem' }}>
-                          <span>{rep.name} <small style={{ color: 'var(--text-muted)' }}>({rep.code})</small></span>
-                          <strong style={{ color: '#3b82f6' }}>{rep.total.toLocaleString()} ج.م</strong>
-                        </div>
-                        <div style={{ width: '100%', height: '8px', background: 'rgba(255,255,255,0.04)', borderRadius: '4px', marginTop: '0.4rem', overflow: 'hidden' }}>
-                          <div style={{ width: `${pct}%`, height: '100%', background: 'linear-gradient(90deg, #3b82f6, #60a5fa)', borderRadius: '4px' }} />
-                        </div>
-                      </div>
-                    );
-                  })
-                )}
-              </div>
-            </div>
-          </div>
-
-          {/* Filters Panel */}
-          <div className="panel" style={{ marginBottom: '1.5rem' }}>
-            <div className="panel-header">
-              <h3 className="panel-title">🔍 فلترة مصاريف السيارات</h3>
-            </div>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', gap: '1rem', marginTop: '1rem' }}>
-              <div className="form-group">
-                <label>السيارة</label>
-                <select
-                  value={carFilters.carId || ''}
-                  onChange={(e) => setCarFilters({ ...carFilters, carId: e.target.value })}
-                >
-                  <option value="">كل السيارات</option>
-                  {carsList.map(c => (
-                    <option key={c.id} value={c.id}>
-                      {c.plate_letters && c.plate_numbers ? `${c.plate_letters} - ${c.plate_numbers}` : c.plate_number}
-                      {c.driver_name ? ` — 👤 ${c.driver_name}` : ''}
-                    </option>
-                  ))}
-                </select>
+                <h2 className="panel-title">💸 تسجيل حركة توريد أو صرف نقدية</h2>
               </div>
 
-              <div className="form-group">
-                <label>بند الصرف الفرعي</label>
-                <select
-                  value={carFilters.subType || ''}
-                  onChange={(e) => setCarFilters({ ...carFilters, subType: e.target.value })}
-                >
-                  <option value="">كل البنود الفرعية</option>
-                  <option value="car_gas">⛽ جاز</option>
-                  <option value="car_oil">🛢️ زيت</option>
-                  <option value="car_other">🔧 مصاريف أخرى</option>
-                  <option value="car">🚗 عام (غير مصنف)</option>
-                </select>
-              </div>
+              {txSuccess ? (
+                /* SUCCESS STATE DISPLAY */
+                <div style={{ textAlign: 'center', padding: '1.5rem 0' }}>
+                  <div className="success-checkmark">✓</div>
+                  <h3 style={{ fontSize: '1.4rem', fontWeight: 800, marginBottom: '1rem' }}>تم تسجيل العملية بنجاح!</h3>
 
-              <div className="form-group">
-                <label>التوكيل</label>
-                <select
-                  value={carFilters.agencyId}
-                  onChange={(e) => setCarFilters({ ...carFilters, agencyId: e.target.value })}
-                >
-                  <option value="">كل التوكيلات</option>
-                  {agencies.map(a => (
-                    <option key={a.id} value={a.id}>{a.name}</option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="form-group">
-                <label>المشرف</label>
-                <select
-                  value={carFilters.supervisorId}
-                  onChange={(e) => setCarFilters({ ...carFilters, supervisorId: e.target.value })}
-                >
-                  <option value="">كل المشرفين</option>
-                  {supervisors.map(s => (
-                    <option key={s.id} value={s.id}>{s.name}</option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="form-group">
-                <label>المندوب</label>
-                <select
-                  value={carFilters.repId}
-                  onChange={(e) => setCarFilters({ ...carFilters, repId: e.target.value })}
-                >
-                  <option value="">كل المناديب</option>
-                  {reps.map(r => (
-                    <option key={r.id} value={r.id}>{r.name}</option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="form-group">
-                <label>من تاريخ</label>
-                <input
-                  type="date"
-                  value={carFilters.startDate}
-                  onChange={(e) => setCarFilters({ ...carFilters, startDate: e.target.value })}
-                />
-              </div>
-
-              <div className="form-group">
-                <label>إلى تاريخ</label>
-                <input
-                  type="date"
-                  value={carFilters.endDate}
-                  onChange={(e) => setCarFilters({ ...carFilters, endDate: e.target.value })}
-                />
-              </div>
-            </div>
-            <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: '1rem' }}>
-              <button
-                className="btn btn-secondary"
-                onClick={() => setCarFilters({ carId: '', repId: '', supervisorId: '', agencyId: '', startDate: '', endDate: '', subType: '' })}
-              >
-                إعادة تعيين الفلاتر
-              </button>
-            </div>
-          </div>
-
-          {/* Table Log */}
-          <div className="panel">
-            <div className="panel-header">
-              <h3 className="panel-title">📃 سجل مصاريف السيارات التفصيلي</h3>
-            </div>
-            <div className="table-container" style={{ marginTop: '1rem' }}>
-              {filteredCarExpenses.length === 0 ? (
-                <div className="no-data-msg">لا توجد عمليات صرف للسيارات مطابقة للفلاتر حالياً.</div>
-              ) : (
-                <table>
-                  <thead>
-                    <tr>
-                      <th>التاريخ والوقت</th>
-                      <th>السيارة</th>
-                      <th>المندوب / جهة الصرف</th>
-                      <th>المشرف</th>
-                      <th>التوكيل</th>
-                      <th>بند الصرف</th>
-                      <th>المبلغ</th>
-                      <th>ملاحظات الصرف</th>
-                      {currentUser?.role === 'manager' && <th style={{ textAlign: 'center' }}>الإجراءات</th>}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {filteredCarExpenses.map(tx => {
-                      const rep = reps.find(r => r.id === tx.rep_id);
-                      const agency = agencies.find(a => a.id === (tx.agency_id || rep?.agency_id));
-                      const supervisor = supervisors.find(s => s.id === rep?.supervisor_id);
-                      const car = carsList.find(c => c.id === tx.car_id);
-                      const carDisplay = tx.car_plate_number || (car ? (car.plate_letters && car.plate_numbers ? `${car.plate_letters} - ${car.plate_numbers}` : car.plate_number) : null);
-                      return (
-                        <tr key={tx.id}>
-                          <td>{new Date(tx.date).toLocaleString('en-US')}</td>
-                          <td><strong>{carDisplay ? `🚗 ${carDisplay}` : '—'}</strong></td>
-                          <td><strong>{rep ? `${rep.name} (${rep.code})` : '💸 صرف مباشر'}</strong></td>
-                          <td>{supervisor ? supervisor.name : '—'}</td>
-                          <td>{agency ? agency.name : '—'}</td>
-                          <td>
-                            <span style={{ fontWeight: 'bold', color: 'var(--warning)' }}>
-                              {tx.withdrawal_sub_type === 'car_gas' ? '⛽ جاز'
-                                : tx.withdrawal_sub_type === 'car_oil' ? '🛢️ زيت'
-                                  : tx.withdrawal_sub_type === 'car_other' ? '🔧 مصاريف أخرى'
-                                    : '🚗 عام'}
-                            </span>
-                          </td>
-                          <td style={{ color: 'var(--danger)', fontWeight: 800 }}>
-                            -{Number(tx.amount).toLocaleString('en-US', { minimumFractionDigits: 2 })} ج.م
-                          </td>
-                          <td style={{ maxWidth: '300px', fontSize: '0.85rem' }}>{tx.notes || '—'}</td>
-                          {currentUser?.role === 'manager' && (
-                            <td style={{ textAlign: 'center', whiteSpace: 'nowrap' }}>
-                              <div style={{ display: 'flex', gap: '0.35rem', justifyContent: 'center' }}>
-                                <button
-                                  className="btn btn-secondary btn-sm"
-                                  style={{ padding: '0.25rem 0.5rem', fontSize: '0.75rem', background: '#3b82f6', color: '#fff', border: 'none' }}
-                                  onClick={() => {
-                                    setEditingTx({
-                                      ...tx,
-                                      car_id: tx.car_id || '',
-                                      denominations: {
-                                        denom_200: tx.denom_200 || 0,
-                                        denom_100: tx.denom_100 || 0,
-                                        denom_50: tx.denom_50 || 0,
-                                        denom_20: tx.denom_20 || 0,
-                                        denom_10: tx.denom_10 || 0,
-                                        denom_5: tx.denom_5 || 0,
-                                        denom_1: tx.denom_1 || 0
-                                      }
-                                    });
-                                    setEditError('');
-                                    setEditSuccess('');
-                                  }}
-                                  title="تعديل الحركة وتعيين السيارة"
-                                >
-                                  ✏️ تعديل
-                                </button>
-                                <button
-                                  className="btn btn-secondary btn-sm"
-                                  style={{ padding: '0.25rem 0.5rem', fontSize: '0.75rem', background: '#ef4444', color: '#fff', border: 'none' }}
-                                  onClick={() => handleDeleteTransaction(tx)}
-                                  title="حذف الحركة"
-                                >
-                                  🗑️ حذف
-                                </button>
-                              </div>
-                            </td>
-                          )}
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              )}
-            </div>
-          </div>
-
-        </div>
-      )}
-
-      {/* ATTENDANCE & ZKTECO TAB */}
-      {activeTab === 'attendance' && (
-        <AttendanceManagement />
-      )}
-
-      {/* NEW TRANSACTION TAB */}
-      {activeTab === 'new-tx' && (
-        <div className="panel" style={{ maxWidth: '600px', margin: '0 auto' }}>
-          <div className="panel-header">
-            <h2 className="panel-title">💸 تسجيل حركة توريد أو صرف نقدية</h2>
-          </div>
-
-          {txSuccess ? (
-            /* SUCCESS STATE DISPLAY */
-            <div style={{ textAlign: 'center', padding: '1.5rem 0' }}>
-              <div className="success-checkmark">✓</div>
-              <h3 style={{ fontSize: '1.4rem', fontWeight: 800, marginBottom: '1rem' }}>تم تسجيل العملية بنجاح!</h3>
-
-              <div style={{ background: 'rgba(255,255,255,0.03)', padding: '1.5rem', borderRadius: '12px', border: '1px solid var(--border-color)', margin: '1.5rem 0', textAlign: 'right' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.75rem' }}>
-                  <span style={{ color: 'var(--text-secondary)' }}>نوع الحركة:</span>
-                  <span className={`badge badge-${txSuccess.type}`} style={{ fontSize: '0.85rem' }}>
-                    {txSuccess.type === 'deposit'
-                      ? '📥 توريد نقدي / كاش'
-                      : txSuccess.type === 'withdrawal'
-                        ? '📤 صرف نقدي'
-                        : txSuccess.type === 'company_transfer'
-                          ? '🏢 حوالة لشركة'
-                          : '🔄 تسوية وفك فئات'}
-                  </span>
-                </div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.75rem' }}>
-                  <span style={{ color: 'var(--text-secondary)' }}>قيمة المبلغ:</span>
-                  <strong style={{ fontSize: '1.2rem', color: txSuccess.type === 'deposit' ? 'var(--success)' : txSuccess.type === 'company_transfer' ? '#22d3ee' : 'var(--danger)' }}>
-                    {txSuccess.amount.toLocaleString()} ج.م
-                  </strong>
-                </div>
-                {txSuccess.type === 'deposit' && (
-                  <>
-                    {txSuccess.cashAmount > 0 && (
-                      <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.75rem', paddingRight: '1rem', borderRight: '2px solid var(--success)', fontSize: '0.9rem' }}>
-                        <span style={{ color: 'var(--text-secondary)' }}>منها نقدي بالخزينة:</span>
-                        <span style={{ color: 'var(--success)', fontWeight: 'bold' }}>{txSuccess.cashAmount.toLocaleString()} ج.م</span>
-                      </div>
-                    )}
-                    {txSuccess.bankTransferAmount > 0 && (
-                      <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.75rem', paddingRight: '1rem', borderRight: '2px solid #7c3aed', fontSize: '0.9rem' }}>
-                        <span style={{ color: 'var(--text-secondary)' }}>منها تحويل كاش / بنك:</span>
-                        <span style={{ color: '#a78bfa', fontWeight: 'bold' }}>{txSuccess.bankTransferAmount.toLocaleString()} ج.م</span>
-                      </div>
-                    )}
-                  </>
-                )}
-                {txSuccess.type === 'company_transfer' && (
-                  <>
+                  <div style={{ background: 'rgba(255,255,255,0.03)', padding: '1.5rem', borderRadius: '12px', border: '1px solid var(--border-color)', margin: '1.5rem 0', textAlign: 'right' }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.75rem' }}>
-                      <span style={{ color: 'var(--text-secondary)' }}>البنك المصدر:</span>
-                      <strong>{txSuccess.bankName || '—'}</strong>
+                      <span style={{ color: 'var(--text-secondary)' }}>نوع الحركة:</span>
+                      <span className={`badge badge-${txSuccess.type}`} style={{ fontSize: '0.85rem' }}>
+                        {txSuccess.type === 'deposit'
+                          ? '📥 توريد نقدي / كاش'
+                          : txSuccess.type === 'withdrawal'
+                            ? '📤 صرف نقدي'
+                            : txSuccess.type === 'company_transfer'
+                              ? '🏢 حوالة لشركة'
+                              : '🔄 تسوية وفك فئات'}
+                      </span>
                     </div>
                     <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.75rem' }}>
-                      <span style={{ color: 'var(--text-secondary)' }}>الشركة المستلمة:</span>
-                      <strong>{txSuccess.companyName || '—'}</strong>
-                    </div>
-                  </>
-                )}
-                {txSuccess.type === 'bank_transfer' && (
-                  <>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.75rem' }}>
-                      <span style={{ color: 'var(--text-secondary)' }}>البنك المصدر (المرسِل):</span>
-                      <strong>{txSuccess.bankName || '—'}</strong>
-                    </div>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.75rem' }}>
-                      <span style={{ color: 'var(--text-secondary)' }}>البنك المستلم (المحوّل إليه):</span>
-                      <strong style={{ color: 'var(--success)' }}>{txSuccess.toBankName || '—'}</strong>
-                    </div>
-                  </>
-                )}
-                {txSuccess.type !== 'company_transfer' && txSuccess.type !== 'exchange' && txSuccess.type !== 'bank_transfer' && (
-                  <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.75rem' }}>
-                    <span style={{ color: 'var(--text-secondary)' }}>الجهة المعنية:</span>
-                    <strong>{txSuccess.repName || 'خزينة مباشرة'}</strong>
-                  </div>
-                )}
-                <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                  <span style={{ color: 'var(--text-secondary)' }}>ملاحظات:</span>
-                  <span>{txSuccess.notes || 'لا يوجد'}</span>
-                </div>
-              </div>
-
-              <button className="btn btn-primary" onClick={() => setTxSuccess(null)}>تسجيل حركة أخرى</button>
-            </div>
-          ) : (
-            /* FORM DISPLAY */
-            <form onSubmit={handleAddTransaction}>
-              {txError && <div className="alert alert-error">⚠️ {txError}</div>}
-
-              {/* Type Switcher */}
-              <div className="form-group" style={{ marginBottom: '1.5rem' }}>
-                <label>نوع المعاملة</label>
-                <div style={{ display: 'flex', gap: '0.75rem', marginTop: '0.5rem', flexWrap: 'wrap' }}>
-                  <button
-                    type="button"
-                    className={`btn ${newTx.type === 'deposit' ? 'btn-primary' : 'btn-secondary'}`}
-                    style={{ flex: 1, minWidth: '120px', background: newTx.type === 'deposit' ? 'var(--success)' : '', boxShadow: newTx.type === 'deposit' ? '0 4px 12px var(--success-glow)' : '' }}
-                    onClick={() => setNewTx(prev => ({ ...prev, type: 'deposit' }))}
-                  >
-                    📥 توريد (دخول)
-                  </button>
-                  <button
-                    type="button"
-                    className={`btn ${newTx.type === 'withdrawal' ? 'btn-primary' : 'btn-secondary'}`}
-                    style={{ flex: 1, minWidth: '120px', background: newTx.type === 'withdrawal' ? 'var(--danger)' : '', boxShadow: newTx.type === 'withdrawal' ? '0 4px 12px var(--danger-glow)' : '' }}
-                    onClick={() => setNewTx(prev => ({ ...prev, type: 'withdrawal' }))}
-                  >
-                    📤 صرف (خروج)
-                  </button>
-                  <button
-                    type="button"
-                    className={`btn ${newTx.type === 'exchange' ? 'btn-primary' : 'btn-secondary'}`}
-                    style={{ flex: 1, minWidth: '120px', background: newTx.type === 'exchange' ? '#7c3aed' : '', boxShadow: newTx.type === 'exchange' ? '0 4px 12px rgba(124, 58, 237, 0.2)' : '' }}
-                    onClick={() => { setNewTx(prev => ({ ...prev, type: 'exchange', repId: '', bankId: '', toBankId: '', amount: '', cashAmount: '', bankTransferAmount: '' })); setTxSourceType('rep'); setSearchRepQuery(''); }}
-                  >
-                    🔄 فك / تسوية
-                  </button>
-                  <button
-                    type="button"
-                    className={`btn ${newTx.type === 'company_transfer' ? 'btn-primary' : 'btn-secondary'}`}
-                    style={{ flex: 1, minWidth: '120px', background: newTx.type === 'company_transfer' ? '#06b6d4' : '', color: newTx.type === 'company_transfer' ? '#fff' : '', boxShadow: newTx.type === 'company_transfer' ? '0 4px 12px rgba(6, 182, 212, 0.3)' : '' }}
-                    onClick={() => { setNewTx(prev => ({ ...prev, type: 'company_transfer', repId: '', bankId: '', toBankId: '', companyId: '', amount: '', cashAmount: '', bankTransferAmount: '', notes: '' })); setTxSourceType('bank'); setSearchRepQuery(''); }}
-                  >
-                    🏢 حوالة لشركة
-                  </button>
-                  <button
-                    type="button"
-                    className={`btn ${newTx.type === 'bank_transfer' ? 'btn-primary' : 'btn-secondary'}`}
-                    style={{ flex: 1, minWidth: '120px', background: newTx.type === 'bank_transfer' ? '#3b82f6' : '', color: '#fff', boxShadow: newTx.type === 'bank_transfer' ? '0 4px 12px rgba(59, 130, 246, 0.3)' : '' }}
-                    onClick={() => { setNewTx(prev => ({ ...prev, type: 'bank_transfer', repId: '', bankId: '', toBankId: '', amount: '', cashAmount: '', bankTransferAmount: '', notes: '' })); setTxSourceType('bank'); setSearchRepQuery(''); }}
-                  >
-                    🏦 تحويل بين البنوك
-                  </button>
-                </div>
-              </div>
-
-              {/* Bank-to-Bank Transfer Layout */}
-              {newTx.type === 'bank_transfer' && (
-                <>
-                  <div style={{ marginBottom: '1.5rem', padding: '0.85rem 1rem', background: 'rgba(59, 130, 246, 0.08)', borderRadius: '8px', border: '1px solid rgba(59, 130, 246, 0.3)', color: '#60a5fa', fontSize: '0.9rem' }}>
-                    ℹ️ يتم تخصيص هذه العملية لنقل المبالغ مباشرة من حساب بنكي / محفظة إلى حساب بنكي / محفظة أخرى بدون التأثير على الخزينة العامة.
-                  </div>
-
-                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem', marginBottom: '1.5rem' }}>
-                    {/* Source Bank */}
-                    <div className="form-group">
-                      <label>البنك / المحفظة المصدر (المرسِل) <span style={{ color: 'var(--danger)' }}>*</span></label>
-                      <select
-                        value={newTx.bankId || ''}
-                        onChange={(e) => setNewTx(prev => ({ ...prev, bankId: e.target.value }))}
-                        required
-                      >
-                        <option value="">اختر الحساب المصدر...</option>
-                        {banks.map(b => (
-                          <option key={b.id} value={b.id}>
-                            {b.name} ({b.code}) — الرصيد: {Number(b.balance || 0).toLocaleString()} ج.م
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-
-                    {/* Destination Bank */}
-                    <div className="form-group">
-                      <label>البنك / المحفظة المستلمة (المحوّل إليها) <span style={{ color: 'var(--danger)' }}>*</span></label>
-                      <select
-                        value={newTx.toBankId || ''}
-                        onChange={(e) => setNewTx(prev => ({ ...prev, toBankId: e.target.value }))}
-                        required
-                      >
-                        <option value="">اختر الحساب المستلم...</option>
-                        {banks.filter(b => String(b.id) !== String(newTx.bankId)).map(b => (
-                          <option key={b.id} value={b.id}>
-                            {b.name} ({b.code}) — {b.account_number}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  </div>
-
-                  {/* Transfer Amount */}
-                  <div className="form-group" style={{ marginBottom: '1.5rem' }}>
-                    <label>قيمة المبلغ المحول <span style={{ color: 'var(--danger)' }}>*</span></label>
-                    <div style={{ position: 'relative', marginTop: '0.25rem' }}>
-                      <input
-                        type="number"
-                        step="0.01"
-                        min="0.01"
-                        placeholder="0.00"
-                        value={newTx.amount}
-                        onChange={(e) => setNewTx(prev => ({ ...prev, amount: e.target.value }))}
-                        required
-                        style={{ width: '100%', paddingLeft: '3.5rem' }}
-                      />
-                      <span style={{ position: 'absolute', left: '1.2rem', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)', fontWeight: 'bold' }}>ج.م</span>
-                    </div>
-                  </div>
-                </>
-              )}
-
-              {/* Party Type Switcher */}
-              {newTx.type !== 'exchange' && newTx.type !== 'company_transfer' && newTx.type !== 'bank_transfer' && (
-                <div className="form-group" style={{ marginBottom: '1.5rem' }}>
-                  <label>{newTx.type === 'withdrawal' ? 'جهة الصرف' : 'الجهة المعنية بالعملية'}</label>
-                  <div style={{ display: 'flex', gap: '1rem', marginTop: '0.5rem' }}>
-                    <button
-                      type="button"
-                      className={`btn ${txSourceType === 'rep' ? 'btn-primary' : 'btn-secondary'}`}
-                      style={{ flex: 1 }}
-                      onClick={() => { setTxSourceType('rep'); setNewTx(prev => ({ ...prev, repId: '', bankId: '', agencyId: '', withdrawal_sub_type: '' })); setSearchRepQuery(''); }}
-                    >
-                      {newTx.type === 'withdrawal' ? '👥 صرف لموظف/مندوب' : '👥 مندوب توريد'}
-                    </button>
-                    {newTx.type === 'withdrawal' && (
-                      <>
-                        <button
-                          type="button"
-                          className={`btn ${txSourceType === 'bank' ? 'btn-primary' : 'btn-secondary'}`}
-                          style={{ flex: 1 }}
-                          onClick={() => { setTxSourceType('bank'); setNewTx(prev => ({ ...prev, repId: '', bankId: '', agencyId: '', withdrawal_sub_type: '', payment_method: 'cash' })); setSearchRepQuery(''); }}
-                        >
-                          🏦 إيداع في بنك
-                        </button>
-                        <button
-                          type="button"
-                          className={`btn ${txSourceType === 'direct' ? 'btn-primary' : 'btn-secondary'}`}
-                          style={{ flex: 1 }}
-                          onClick={() => { setTxSourceType('direct'); setNewTx(prev => ({ ...prev, repId: '', agencyId: '', withdrawal_sub_type: '', payment_method: 'cash' })); setSearchRepQuery(''); }}
-                        >
-                          💸 صرف مباشر (نثريات)
-                        </button>
-                      </>
-                    )}
-                    {newTx.type === 'deposit' && (
-                      <>
-                        <button
-                          type="button"
-                          className={`btn ${txSourceType === 'bank' ? 'btn-primary' : 'btn-secondary'}`}
-                          style={{ flex: 1 }}
-                          onClick={() => { setTxSourceType('bank'); setNewTx(prev => ({ ...prev, repId: '', bankId: '', agencyId: '', withdrawal_sub_type: '' })); setSearchRepQuery(''); }}
-                        >
-                          🏦 توريد من بنك
-                        </button>
-                        <button
-                          type="button"
-                          className={`btn ${txSourceType === 'direct' ? 'btn-primary' : 'btn-secondary'}`}
-                          style={{ flex: 1 }}
-                          onClick={() => { setTxSourceType('direct'); setNewTx(prev => ({ ...prev, repId: '', bankId: '', agencyId: '', withdrawal_sub_type: '' })); setSearchRepQuery(''); }}
-                        >
-                          💼 خزينة مباشرة
-                        </button>
-                      </>
-                    )}
-                  </div>
-                </div>
-              )}
-
-              {/* Company Transfer Source Switcher */}
-              {newTx.type === 'company_transfer' && (
-                <div className="form-group" style={{ marginBottom: '1.5rem' }}>
-                  <label>مصدر التحويل للشركة</label>
-                  <div style={{ display: 'flex', gap: '1rem', marginTop: '0.5rem' }}>
-                    <button
-                      type="button"
-                      className={`btn ${txSourceType === 'bank' ? 'btn-primary' : 'btn-secondary'}`}
-                      style={{ flex: 1 }}
-                      onClick={() => { setTxSourceType('bank'); setNewTx(prev => ({ ...prev, bankId: '' })); }}
-                    >
-                      🏦 من البنك (حوالة بنكية)
-                    </button>
-                    <button
-                      type="button"
-                      className={`btn ${txSourceType === 'safe' ? 'btn-primary' : 'btn-secondary'}`}
-                      style={{ flex: 1 }}
-                      onClick={() => { setTxSourceType('safe'); setNewTx(prev => ({ ...prev, bankId: '' })); }}
-                    >
-                      💸 من الخزينة المباشرة (نقدي)
-                    </button>
-                  </div>
-                </div>
-              )}
-
-              {/* Representative search input with suggestions */}
-              {newTx.type !== 'exchange' && newTx.type !== 'company_transfer' && txSourceType === 'rep' && (
-                <div className="form-group" style={{ marginBottom: '1.5rem', position: 'relative' }}>
-                  <label>المندوب المعني بالعملية <span style={{ color: 'var(--danger)' }}>*</span></label>
-                  <input
-                    type="text"
-                    placeholder="ابحث بكتابة اسم المندوب أو كوده..."
-                    value={searchRepQuery}
-                    onChange={(e) => {
-                      setSearchRepQuery(e.target.value);
-                      setShowRepSuggestions(true);
-                      if (!e.target.value) {
-                        setNewTx(prev => ({ ...prev, repId: '' }));
-                      }
-                    }}
-                    onFocus={() => setShowRepSuggestions(true)}
-                    required
-                  />
-
-                  {/* Suggestions List */}
-                  {showRepSuggestions && searchRepQuery && (
-                    <div className="suggestions-box">
-                      {reps
-                        .filter(r =>
-                          r.name.toLowerCase().includes(searchRepQuery.toLowerCase()) ||
-                          r.code.toLowerCase().includes(searchRepQuery.toLowerCase())
-                        )
-                        .map(rep => (
-                          <div
-                            key={rep.id}
-                            className="suggestion-item"
-                            onClick={() => {
-                              setNewTx(prev => ({ ...prev, repId: rep.id }));
-                              setSearchRepQuery(`${rep.name} (${rep.code})`);
-                              setShowRepSuggestions(false);
-                            }}
-                          >
-                            <strong>{rep.code}</strong> — {rep.name}
-                          </div>
-                        ))
-                      }
-                      {reps.filter(r =>
-                        r.name.toLowerCase().includes(searchRepQuery.toLowerCase()) ||
-                        r.code.toLowerCase().includes(searchRepQuery.toLowerCase())
-                      ).length === 0 && (
-                          <div style={{ padding: '0.75rem 1rem', color: 'var(--text-muted)' }}>لا توجد نتائج مطابقة</div>
-                        )}
-                    </div>
-                  )}
-
-                  {newTx.repId && (
-                    <div style={{ marginTop: '0.5rem', fontSize: '0.85rem', color: 'var(--primary)', fontWeight: 'bold' }}>
-                      ✓ تم اختيار المندوب: {selectedRepName}
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {/* Direct Safe Info Notice */}
-              {txSourceType === 'direct' && (
-                <div style={{ marginBottom: '1.5rem', padding: '1rem', background: 'rgba(255, 255, 255, 0.02)', borderRadius: '8px', border: '1px dashed var(--border-color)', fontSize: '0.9rem', color: 'var(--text-secondary)' }}>
-                  {newTx.type === 'withdrawal'
-                    ? 'ℹ️ سيتم تسجيل العملية كحركة صرف نثريات ومصاريف عامة مباشرة دون ربطها بموظف.'
-                    : 'ℹ️ سيتم تسجيل العملية كحركة توريد مباشرة بالخزينة دون ربطها بمندوب.'
-                  }
-                </div>
-              )}
-
-              {/* DEPOSIT FROM BANK OR SPLIT DEPOSIT FIELDS */}
-              {newTx.type === 'deposit' && txSourceType === 'bank' ? (
-                <>
-                  {/* Bank selection */}
-                  <div className="form-group" style={{ marginBottom: '1.5rem' }}>
-                    <label>البنك المورِّد منه <span style={{ color: 'var(--danger)' }}>*</span></label>
-                    <select
-                      value={newTx.bankId || ''}
-                      onChange={(e) => setNewTx(prev => ({ ...prev, bankId: e.target.value }))}
-                      required
-                    >
-                      <option value="">اختر الحساب البنكي...</option>
-                      {banks.map(b => (
-                        <option key={b.id} value={b.id}>{b.name} ({b.code}) — {b.account_number}</option>
-                      ))}
-                    </select>
-                  </div>
-
-                  {/* Agency selection */}
-                  <div className="form-group" style={{ marginBottom: '1.5rem' }}>
-                    <label>التوكيل التابع له</label>
-                    <select
-                      value={newTx.agencyId || ''}
-                      onChange={(e) => setNewTx(prev => ({ ...prev, agencyId: e.target.value }))}
-                    >
-                      <option value="">🏛️ الخزنة العامة (بدون توكيل)</option>
-                      {agencies.map(a => (
-                        <option key={a.id} value={a.id}>{a.name} ({a.code})</option>
-                      ))}
-                    </select>
-                  </div>
-
-                  {/* Amount input field */}
-                  <div className="form-group" style={{ marginBottom: '1.5rem' }}>
-                    <label>قيمة المبلغ المورد من البنك <span style={{ color: 'var(--danger)' }}>*</span></label>
-                    <div style={{ position: 'relative', marginTop: '0.25rem' }}>
-                      <input
-                        type="number"
-                        step="0.01"
-                        min="0.01"
-                        placeholder="0.00"
-                        value={newTx.amount}
-                        onChange={(e) => setNewTx(prev => ({ ...prev, amount: e.target.value }))}
-                        required
-                        style={{ width: '100%', paddingLeft: '3.5rem' }}
-                      />
-                      <span style={{ position: 'absolute', left: '1.2rem', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)', fontWeight: 'bold' }}>ج.م</span>
-                    </div>
-                  </div>
-                </>
-              ) : newTx.type === 'deposit' ? (
-                <>
-                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem', marginBottom: '1.5rem' }}>
-                    {/* Cash portion */}
-                    <div className="form-group">
-                      <label>💵 المبلغ النقدي (الخزينة)</label>
-                      <div style={{ position: 'relative', marginTop: '0.25rem' }}>
-                        <input
-                          type="number"
-                          step="0.01"
-                          min="0"
-                          placeholder="0.00"
-                          value={newTx.cashAmount}
-                          onChange={(e) => setNewTx(prev => ({ ...prev, cashAmount: e.target.value }))}
-                          style={{ width: '100%', paddingLeft: '3rem' }}
-                        />
-                        <span style={{ position: 'absolute', left: '1rem', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)', fontSize: '0.8rem' }}>ج.م</span>
-                      </div>
-                    </div>
-
-                    {/* Bank transfer portion */}
-                    <div className="form-group">
-                      <label>🏦 تحويل بنكي / كاش (محفظة)</label>
-                      <div style={{ position: 'relative', marginTop: '0.25rem' }}>
-                        <input
-                          type="number"
-                          step="0.01"
-                          min="0"
-                          placeholder="0.00"
-                          value={newTx.bankTransferAmount}
-                          onChange={(e) => setNewTx(prev => ({ ...prev, bankTransferAmount: e.target.value }))}
-                          style={{ width: '100%', paddingLeft: '3rem' }}
-                        />
-                        <span style={{ position: 'absolute', left: '1rem', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)', fontSize: '0.8rem' }}>ج.م</span>
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Bank Account Selection - show if bankTransferAmount > 0 */}
-                  {(parseFloat(newTx.bankTransferAmount) > 0) && (
-                    <div className="form-group" style={{ marginBottom: '1rem' }}>
-                      <label>الحساب البنكي / المحفظة المستلمة <span style={{ color: 'var(--danger)' }}>*</span></label>
-                      <select
-                        value={newTx.bankId}
-                        onChange={(e) => setNewTx(prev => ({ ...prev, bankId: e.target.value }))}
-                        required
-                      >
-                        <option value="">اختر الحساب البنكي / المحفظة...</option>
-                        {banks.map(b => (
-                          <option key={b.id} value={b.id}>
-                            {b.name} ({b.code}) {Number(b.commission_percent) > 0 ? `— (عمولة ${b.commission_percent}%)` : ''}
-                          </option>
-                        ))}
-                      </select>
-
-                      {(() => {
-                        const selectedB = banks.find(b => String(b.id) === String(newTx.bankId));
-                        const commRate = Number(selectedB?.commission_percent) || 0;
-                        const bankAmtVal = parseFloat(newTx.bankTransferAmount) || 0;
-                        if (commRate > 0 && bankAmtVal > 0) {
-                          const commAmt = Math.round((bankAmtVal * (commRate / 100)) * 100) / 100;
-                          const netAmt = Math.round((bankAmtVal - commAmt) * 100) / 100;
-                          return (
-                            <div style={{
-                              marginTop: '0.75rem',
-                              padding: '0.85rem 1rem',
-                              background: 'rgba(245, 158, 11, 0.1)',
-                              border: '1px solid rgba(245, 158, 11, 0.3)',
-                              borderRadius: '10px',
-                              color: '#f59e0b',
-                              fontSize: '0.88rem'
-                            }}>
-                              <div style={{ fontWeight: 'bold', marginBottom: '0.35rem' }}>
-                                ⚡ سياسة عمولة تحويل {selectedB.name} ({commRate}%):
-                              </div>
-                              <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.2rem', color: 'var(--text-secondary)' }}>
-                                <span>المبلغ المورد (يُخصم من المندوب كلياً):</span>
-                                <strong>{bankAmtVal.toLocaleString()} ج.م</strong>
-                              </div>
-                              <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.2rem', color: '#ef4444' }}>
-                                <span>عمولة المحفظة الخصم التلقائي ({commRate}%):</span>
-                                <strong>-{commAmt.toLocaleString()} ج.م</strong>
-                              </div>
-                              <div style={{ display: 'flex', justifyContent: 'space-between', paddingTop: '0.35rem', borderTop: '1px dashed rgba(245, 158, 11, 0.3)', color: '#10b981', fontWeight: 'bold' }}>
-                                <span>الصافي النازل برصيد البنك:</span>
-                                <span>{netAmt.toLocaleString()} ج.م</span>
-                              </div>
-                            </div>
-                          );
-                        }
-                        return null;
-                      })()}
-                    </div>
-                  )}
-
-                  {/* Receipt Image Upload - for bank transfer */}
-                  {(parseFloat(newTx.bankTransferAmount) > 0) && (
-                    <div className="form-group" style={{ marginBottom: '1.5rem' }}>
-                      <label>📎 صورة إيصال / فاتورة التحويل (اختياري)</label>
-                      <div style={{ marginTop: '0.4rem' }}>
-                        <input
-                          type="file"
-                          accept="image/*"
-                          id="receipt-upload"
-                          style={{ display: 'none' }}
-                          onChange={async (e) => {
-                            const file = e.target.files[0];
-                            if (!file) return;
-                            try {
-                              const compressed = await compressImage(file);
-                              setReceiptImageBank(compressed);
-                            } catch (err) {
-                              console.error('Image compression failed, using fallback reader:', err);
-                              const reader = new FileReader();
-                              reader.onloadend = () => setReceiptImageBank(reader.result);
-                              reader.readAsDataURL(file);
-                            }
-                          }}
-                        />
-                        <label
-                          htmlFor="receipt-upload"
-                          style={{
-                            display: 'inline-flex', alignItems: 'center', gap: '0.5rem',
-                            padding: '0.5rem 1rem', borderRadius: '8px', cursor: 'pointer',
-                            background: receiptImageBank ? 'rgba(16,185,129,0.1)' : 'rgba(255,255,255,0.05)',
-                            border: receiptImageBank ? '1px solid rgba(16,185,129,0.4)' : '1px dashed rgba(255,255,255,0.2)',
-                            color: receiptImageBank ? 'var(--success)' : 'var(--text-secondary)',
-                            fontSize: '0.9rem', transition: 'all 0.2s'
-                          }}
-                        >
-                          {receiptImageBank ? '✅ تم رفع الصورة' : '📷 اختر صورة الإيصال'}
-                        </label>
-                        {receiptImageBank && (
-                          <div style={{ marginTop: '0.75rem', display: 'flex', gap: '0.75rem', alignItems: 'flex-start' }}>
-                            <img
-                              src={receiptImageBank}
-                              alt="Receipt preview"
-                              style={{ maxWidth: '180px', maxHeight: '120px', borderRadius: '8px', border: '1px solid var(--border-color)', objectFit: 'cover' }}
-                            />
-                            <button
-                              type="button"
-                              className="btn btn-secondary"
-                              style={{ padding: '0.3rem 0.6rem', fontSize: '0.75rem', color: 'var(--danger)' }}
-                              onClick={() => { setReceiptImageBank(null); document.getElementById('receipt-upload').value = ''; }}
-                            >
-                              ✕ إزالة الصورة
-                            </button>
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                  )}
-
-                  {/* Display Total Deposit Amount */}
-                  {((parseFloat(newTx.cashAmount) || 0) + (parseFloat(newTx.bankTransferAmount) || 0)) > 0 && (
-                    <div style={{ padding: '0.75rem 1rem', background: 'rgba(16, 185, 129, 0.05)', border: '1px solid rgba(16, 185, 129, 0.2)', borderRadius: '8px', marginBottom: '1.5rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                      <span style={{ color: 'var(--text-secondary)', fontSize: '0.9rem' }}>إجمالي مبلغ التوريد:</span>
-                      <strong style={{ color: 'var(--success)', fontSize: '1.1rem' }}>
-                        {((parseFloat(newTx.cashAmount) || 0) + (parseFloat(newTx.bankTransferAmount) || 0)).toLocaleString()} ج.م
+                      <span style={{ color: 'var(--text-secondary)' }}>قيمة المبلغ:</span>
+                      <strong style={{ fontSize: '1.2rem', color: txSuccess.type === 'deposit' ? 'var(--success)' : txSuccess.type === 'company_transfer' ? '#22d3ee' : 'var(--danger)' }}>
+                        {txSuccess.amount.toLocaleString()} ج.م
                       </strong>
                     </div>
+                    {txSuccess.type === 'deposit' && (
+                      <>
+                        {txSuccess.cashAmount > 0 && (
+                          <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.75rem', paddingRight: '1rem', borderRight: '2px solid var(--success)', fontSize: '0.9rem' }}>
+                            <span style={{ color: 'var(--text-secondary)' }}>منها نقدي بالخزينة:</span>
+                            <span style={{ color: 'var(--success)', fontWeight: 'bold' }}>{txSuccess.cashAmount.toLocaleString()} ج.م</span>
+                          </div>
+                        )}
+                        {txSuccess.bankTransferAmount > 0 && (
+                          <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.75rem', paddingRight: '1rem', borderRight: '2px solid #7c3aed', fontSize: '0.9rem' }}>
+                            <span style={{ color: 'var(--text-secondary)' }}>منها تحويل كاش / بنك:</span>
+                            <span style={{ color: '#a78bfa', fontWeight: 'bold' }}>{txSuccess.bankTransferAmount.toLocaleString()} ج.م</span>
+                          </div>
+                        )}
+                      </>
+                    )}
+                    {txSuccess.type === 'company_transfer' && (
+                      <>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.75rem' }}>
+                          <span style={{ color: 'var(--text-secondary)' }}>البنك المصدر:</span>
+                          <strong>{txSuccess.bankName || '—'}</strong>
+                        </div>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.75rem' }}>
+                          <span style={{ color: 'var(--text-secondary)' }}>الشركة المستلمة:</span>
+                          <strong>{txSuccess.companyName || '—'}</strong>
+                        </div>
+                      </>
+                    )}
+                    {txSuccess.type === 'bank_transfer' && (
+                      <>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.75rem' }}>
+                          <span style={{ color: 'var(--text-secondary)' }}>البنك المصدر (المرسِل):</span>
+                          <strong>{txSuccess.bankName || '—'}</strong>
+                        </div>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.75rem' }}>
+                          <span style={{ color: 'var(--text-secondary)' }}>البنك المستلم (المحوّل إليه):</span>
+                          <strong style={{ color: 'var(--success)' }}>{txSuccess.toBankName || '—'}</strong>
+                        </div>
+                      </>
+                    )}
+                    {txSuccess.type !== 'company_transfer' && txSuccess.type !== 'exchange' && txSuccess.type !== 'bank_transfer' && (
+                      <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.75rem' }}>
+                        <span style={{ color: 'var(--text-secondary)' }}>الجهة المعنية:</span>
+                        <strong>{txSuccess.repName || 'خزينة مباشرة'}</strong>
+                      </div>
+                    )}
+                    <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                      <span style={{ color: 'var(--text-secondary)' }}>ملاحظات:</span>
+                      <span>{txSuccess.notes || 'لا يوجد'}</span>
+                    </div>
+                  </div>
+
+                  <button className="btn btn-primary" onClick={() => setTxSuccess(null)}>تسجيل حركة أخرى</button>
+                </div>
+              ) : (
+                /* FORM DISPLAY */
+                <form onSubmit={handleAddTransaction}>
+                  {txError && <div className="alert alert-error">⚠️ {txError}</div>}
+
+                  {/* Type Switcher */}
+                  <div className="form-group" style={{ marginBottom: '1.5rem' }}>
+                    <label>نوع المعاملة</label>
+                    <div style={{ display: 'flex', gap: '0.75rem', marginTop: '0.5rem', flexWrap: 'wrap' }}>
+                      <button
+                        type="button"
+                        className={`btn ${newTx.type === 'deposit' ? 'btn-primary' : 'btn-secondary'}`}
+                        style={{ flex: 1, minWidth: '120px', background: newTx.type === 'deposit' ? 'var(--success)' : '', boxShadow: newTx.type === 'deposit' ? '0 4px 12px var(--success-glow)' : '' }}
+                        onClick={() => setNewTx(prev => ({ ...prev, type: 'deposit' }))}
+                      >
+                        📥 توريد (دخول)
+                      </button>
+                      <button
+                        type="button"
+                        className={`btn ${newTx.type === 'withdrawal' ? 'btn-primary' : 'btn-secondary'}`}
+                        style={{ flex: 1, minWidth: '120px', background: newTx.type === 'withdrawal' ? 'var(--danger)' : '', boxShadow: newTx.type === 'withdrawal' ? '0 4px 12px var(--danger-glow)' : '' }}
+                        onClick={() => setNewTx(prev => ({ ...prev, type: 'withdrawal' }))}
+                      >
+                        📤 صرف (خروج)
+                      </button>
+                      <button
+                        type="button"
+                        className={`btn ${newTx.type === 'exchange' ? 'btn-primary' : 'btn-secondary'}`}
+                        style={{ flex: 1, minWidth: '120px', background: newTx.type === 'exchange' ? '#7c3aed' : '', boxShadow: newTx.type === 'exchange' ? '0 4px 12px rgba(124, 58, 237, 0.2)' : '' }}
+                        onClick={() => { setNewTx(prev => ({ ...prev, type: 'exchange', repId: '', bankId: '', toBankId: '', amount: '', cashAmount: '', bankTransferAmount: '' })); setTxSourceType('rep'); setSearchRepQuery(''); }}
+                      >
+                        🔄 فك / تسوية
+                      </button>
+                      <button
+                        type="button"
+                        className={`btn ${newTx.type === 'company_transfer' ? 'btn-primary' : 'btn-secondary'}`}
+                        style={{ flex: 1, minWidth: '120px', background: newTx.type === 'company_transfer' ? '#06b6d4' : '', color: newTx.type === 'company_transfer' ? '#fff' : '', boxShadow: newTx.type === 'company_transfer' ? '0 4px 12px rgba(6, 182, 212, 0.3)' : '' }}
+                        onClick={() => { setNewTx(prev => ({ ...prev, type: 'company_transfer', repId: '', bankId: '', toBankId: '', companyId: '', amount: '', cashAmount: '', bankTransferAmount: '', notes: '' })); setTxSourceType('bank'); setSearchRepQuery(''); }}
+                      >
+                        🏢 حوالة لشركة
+                      </button>
+                      <button
+                        type="button"
+                        className={`btn ${newTx.type === 'bank_transfer' ? 'btn-primary' : 'btn-secondary'}`}
+                        style={{ flex: 1, minWidth: '120px', background: newTx.type === 'bank_transfer' ? '#3b82f6' : '', color: '#fff', boxShadow: newTx.type === 'bank_transfer' ? '0 4px 12px rgba(59, 130, 246, 0.3)' : '' }}
+                        onClick={() => { setNewTx(prev => ({ ...prev, type: 'bank_transfer', repId: '', bankId: '', toBankId: '', amount: '', cashAmount: '', bankTransferAmount: '', notes: '' })); setTxSourceType('bank'); setSearchRepQuery(''); }}
+                      >
+                        🏦 تحويل بين البنوك
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Bank-to-Bank Transfer Layout */}
+                  {newTx.type === 'bank_transfer' && (
+                    <>
+                      <div style={{ marginBottom: '1.5rem', padding: '0.85rem 1rem', background: 'rgba(59, 130, 246, 0.08)', borderRadius: '8px', border: '1px solid rgba(59, 130, 246, 0.3)', color: '#60a5fa', fontSize: '0.9rem' }}>
+                        ℹ️ يتم تخصيص هذه العملية لنقل المبالغ مباشرة من حساب بنكي / محفظة إلى حساب بنكي / محفظة أخرى بدون التأثير على الخزينة العامة.
+                      </div>
+
+                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem', marginBottom: '1.5rem' }}>
+                        {/* Source Bank */}
+                        <div className="form-group">
+                          <label>البنك / المحفظة المصدر (المرسِل) <span style={{ color: 'var(--danger)' }}>*</span></label>
+                          <select
+                            value={newTx.bankId || ''}
+                            onChange={(e) => setNewTx(prev => ({ ...prev, bankId: e.target.value }))}
+                            required
+                          >
+                            <option value="">اختر الحساب المصدر...</option>
+                            {banks.map(b => (
+                              <option key={b.id} value={b.id}>
+                                {b.name} ({b.code}) — الرصيد: {Number(b.balance || 0).toLocaleString()} ج.م
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+
+                        {/* Destination Bank */}
+                        <div className="form-group">
+                          <label>البنك / المحفظة المستلمة (المحوّل إليها) <span style={{ color: 'var(--danger)' }}>*</span></label>
+                          <select
+                            value={newTx.toBankId || ''}
+                            onChange={(e) => setNewTx(prev => ({ ...prev, toBankId: e.target.value }))}
+                            required
+                          >
+                            <option value="">اختر الحساب المستلم...</option>
+                            {banks.filter(b => String(b.id) !== String(newTx.bankId)).map(b => (
+                              <option key={b.id} value={b.id}>
+                                {b.name} ({b.code}) — {b.account_number}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      </div>
+
+                      {/* Transfer Amount */}
+                      <div className="form-group" style={{ marginBottom: '1.5rem' }}>
+                        <label>قيمة المبلغ المحول <span style={{ color: 'var(--danger)' }}>*</span></label>
+                        <div style={{ position: 'relative', marginTop: '0.25rem' }}>
+                          <input
+                            type="number"
+                            step="0.01"
+                            min="0.01"
+                            placeholder="0.00"
+                            value={newTx.amount}
+                            onChange={(e) => setNewTx(prev => ({ ...prev, amount: e.target.value }))}
+                            required
+                            style={{ width: '100%', paddingLeft: '3.5rem' }}
+                          />
+                          <span style={{ position: 'absolute', left: '1.2rem', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)', fontWeight: 'bold' }}>ج.م</span>
+                        </div>
+                      </div>
+                    </>
                   )}
-                </>
-              ) : newTx.type === 'withdrawal' ? (
-                /* WITHDRAWAL SINGLE AMOUNT FIELD */
-                <>
-                  {/* Payment Method Switcher (Only shown if NOT depositing to bank) */}
-                  {txSourceType !== 'bank' ? (
+
+                  {/* Party Type Switcher */}
+                  {newTx.type !== 'exchange' && newTx.type !== 'company_transfer' && newTx.type !== 'bank_transfer' && (
                     <div className="form-group" style={{ marginBottom: '1.5rem' }}>
-                      <label>طريقة / وسيلة الصرف <span style={{ color: 'var(--danger)' }}>*</span></label>
+                      <label>{newTx.type === 'withdrawal' ? 'جهة الصرف' : 'الجهة المعنية بالعملية'}</label>
                       <div style={{ display: 'flex', gap: '1rem', marginTop: '0.5rem' }}>
                         <button
                           type="button"
-                          className={`btn ${newTx.payment_method !== 'bank_transfer' ? 'btn-primary' : 'btn-secondary'}`}
-                          style={{ flex: 1, background: newTx.payment_method !== 'bank_transfer' ? 'var(--success)' : '' }}
-                          onClick={() => setNewTx(prev => ({ ...prev, payment_method: 'cash', bankId: '' }))}
+                          className={`btn ${txSourceType === 'rep' ? 'btn-primary' : 'btn-secondary'}`}
+                          style={{ flex: 1 }}
+                          onClick={() => { setTxSourceType('rep'); setNewTx(prev => ({ ...prev, repId: '', bankId: '', agencyId: '', withdrawal_sub_type: '' })); setSearchRepQuery(''); }}
                         >
-                          💵 نقدي (من الخزنة العامة)
+                          {newTx.type === 'withdrawal' ? '👥 صرف لموظف/مندوب' : '👥 مندوب توريد'}
+                        </button>
+                        {newTx.type === 'withdrawal' && (
+                          <>
+                            <button
+                              type="button"
+                              className={`btn ${txSourceType === 'bank' ? 'btn-primary' : 'btn-secondary'}`}
+                              style={{ flex: 1 }}
+                              onClick={() => { setTxSourceType('bank'); setNewTx(prev => ({ ...prev, repId: '', bankId: '', agencyId: '', withdrawal_sub_type: '', payment_method: 'cash' })); setSearchRepQuery(''); }}
+                            >
+                              🏦 إيداع في بنك
+                            </button>
+                            <button
+                              type="button"
+                              className={`btn ${txSourceType === 'direct' ? 'btn-primary' : 'btn-secondary'}`}
+                              style={{ flex: 1 }}
+                              onClick={() => { setTxSourceType('direct'); setNewTx(prev => ({ ...prev, repId: '', agencyId: '', withdrawal_sub_type: '', payment_method: 'cash' })); setSearchRepQuery(''); }}
+                            >
+                              💸 صرف مباشر (نثريات)
+                            </button>
+                          </>
+                        )}
+                        {newTx.type === 'deposit' && (
+                          <>
+                            <button
+                              type="button"
+                              className={`btn ${txSourceType === 'bank' ? 'btn-primary' : 'btn-secondary'}`}
+                              style={{ flex: 1 }}
+                              onClick={() => { setTxSourceType('bank'); setNewTx(prev => ({ ...prev, repId: '', bankId: '', agencyId: '', withdrawal_sub_type: '' })); setSearchRepQuery(''); }}
+                            >
+                              🏦 توريد من بنك
+                            </button>
+                            <button
+                              type="button"
+                              className={`btn ${txSourceType === 'direct' ? 'btn-primary' : 'btn-secondary'}`}
+                              style={{ flex: 1 }}
+                              onClick={() => { setTxSourceType('direct'); setNewTx(prev => ({ ...prev, repId: '', bankId: '', agencyId: '', withdrawal_sub_type: '' })); setSearchRepQuery(''); }}
+                            >
+                              💼 خزينة مباشرة
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Company Transfer Source Switcher */}
+                  {newTx.type === 'company_transfer' && (
+                    <div className="form-group" style={{ marginBottom: '1.5rem' }}>
+                      <label>مصدر التحويل للشركة</label>
+                      <div style={{ display: 'flex', gap: '1rem', marginTop: '0.5rem' }}>
+                        <button
+                          type="button"
+                          className={`btn ${txSourceType === 'bank' ? 'btn-primary' : 'btn-secondary'}`}
+                          style={{ flex: 1 }}
+                          onClick={() => { setTxSourceType('bank'); setNewTx(prev => ({ ...prev, bankId: '' })); }}
+                        >
+                          🏦 من البنك (حوالة بنكية)
                         </button>
                         <button
                           type="button"
-                          className={`btn ${newTx.payment_method === 'bank_transfer' ? 'btn-primary' : 'btn-secondary'}`}
-                          style={{ flex: 1, background: newTx.payment_method === 'bank_transfer' ? '#7c3aed' : '' }}
-                          onClick={() => setNewTx(prev => ({ ...prev, payment_method: 'bank_transfer' }))}
+                          className={`btn ${txSourceType === 'safe' ? 'btn-primary' : 'btn-secondary'}`}
+                          style={{ flex: 1 }}
+                          onClick={() => { setTxSourceType('safe'); setNewTx(prev => ({ ...prev, bankId: '' })); }}
                         >
-                          🏦 تحويل بنكي (من الحساب البنكي)
+                          💸 من الخزينة المباشرة (نقدي)
                         </button>
                       </div>
                     </div>
-                  ) : (
-                    <div style={{ marginBottom: '1.5rem', padding: '0.85rem 1rem', background: 'rgba(6, 182, 212, 0.08)', borderRadius: '8px', border: '1px solid rgba(6, 182, 212, 0.3)', color: '#22d3ee', fontSize: '0.9rem' }}>
-                      ℹ️ سيتم خروج المبلغ نقداً من <strong>{newTx.agencyId ? (agencies.find(a => String(a.id) === String(newTx.agencyId))?.name || 'التوكيل المختار') : 'الخزينة العامة'}</strong> وإيداعه مباشرة في <strong>الحساب البنكي المختار</strong>.
-                    </div>
                   )}
 
-                  {/* Agency Source Selection for Withdrawal / Bank Deposit */}
-                  {(txSourceType === 'bank' || txSourceType === 'direct') && (
-                    <div className="form-group" style={{ marginBottom: '1.5rem' }}>
-                      <label>مصدر النقدية (الخزينة العامة أو التوكيل) <span style={{ color: 'var(--danger)' }}>*</span></label>
-                      <select
-                        value={newTx.agencyId || ''}
-                        onChange={(e) => setNewTx(prev => ({ ...prev, agencyId: e.target.value }))}
-                      >
-                        <option value="">🏛️ الخزينة العامة (الشركة)</option>
-                        {agencies.map(a => (
-                          <option key={a.id} value={a.id}>
-                            🏢 {a.name} ({a.code}) — رصيد النقدية: {Number(a.cash_balance || 0).toLocaleString()} ج.م
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  )}
-
-                  {/* Display Selected Source Balance Notice */}
-                  {(txSourceType === 'bank' || txSourceType === 'direct') && (
-                    <div style={{ marginBottom: '1.5rem', padding: '0.85rem 1rem', background: 'rgba(14, 165, 233, 0.08)', borderRadius: '8px', border: '1px solid rgba(14, 165, 233, 0.3)', color: '#38bdf8', fontSize: '0.9rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                      <span>
-                        ℹ️ مصدر النقدية المحدد: <strong>{newTx.agencyId ? (agencies.find(a => String(a.id) === String(newTx.agencyId))?.name || 'توكيل') : 'الخزينة العامة'}</strong>
-                      </span>
-                      <strong style={{ fontSize: '1rem', color: '#fff' }}>
-                        الرصيد المتاح: {
-                          newTx.agencyId
-                            ? Number(agencies.find(a => String(a.id) === String(newTx.agencyId))?.cash_balance || 0).toLocaleString()
-                            : Number(dashboardData.summary.safeBalance || 0).toLocaleString()
-                        } ج.م
-                      </strong>
-                    </div>
-                  )}
-
-                  {/* Withdrawal Form Layout - Side by Side Grid */}
-                  {txSourceType === 'bank' && (
-                    <div className="form-group" style={{ marginBottom: '1.5rem' }}>
-                      <label>الحساب البنكي المودَع فيه (إيداع نقدية الخزينة/التوكيل) <span style={{ color: 'var(--danger)' }}>*</span></label>
-                      <select
-                        value={newTx.bankId || ''}
-                        onChange={(e) => setNewTx(prev => ({ ...prev, bankId: e.target.value }))}
+                  {/* Representative search input with suggestions */}
+                  {newTx.type !== 'exchange' && newTx.type !== 'company_transfer' && txSourceType === 'rep' && (
+                    <div className="form-group" style={{ marginBottom: '1.5rem', position: 'relative' }}>
+                      <label>المندوب المعني بالعملية <span style={{ color: 'var(--danger)' }}>*</span></label>
+                      <input
+                        type="text"
+                        placeholder="ابحث بكتابة اسم المندوب أو كوده..."
+                        value={searchRepQuery}
+                        onChange={(e) => {
+                          setSearchRepQuery(e.target.value);
+                          setShowRepSuggestions(true);
+                          if (!e.target.value) {
+                            setNewTx(prev => ({ ...prev, repId: '' }));
+                          }
+                        }}
+                        onFocus={() => setShowRepSuggestions(true)}
                         required
-                      >
-                        <option value="">اختر الحساب البنكي...</option>
-                        {banks.map(b => (
-                          <option key={b.id} value={b.id}>{b.name} ({b.code}) — {b.account_number}</option>
-                        ))}
-                      </select>
+                      />
+
+                      {/* Suggestions List */}
+                      {showRepSuggestions && searchRepQuery && (
+                        <div className="suggestions-box">
+                          {reps
+                            .filter(r =>
+                              r.name.toLowerCase().includes(searchRepQuery.toLowerCase()) ||
+                              r.code.toLowerCase().includes(searchRepQuery.toLowerCase())
+                            )
+                            .map(rep => (
+                              <div
+                                key={rep.id}
+                                className="suggestion-item"
+                                onClick={() => {
+                                  setNewTx(prev => ({ ...prev, repId: rep.id }));
+                                  setSearchRepQuery(`${rep.name} (${rep.code})`);
+                                  setShowRepSuggestions(false);
+                                }}
+                              >
+                                <strong>{rep.code}</strong> — {rep.name}
+                              </div>
+                            ))
+                          }
+                          {reps.filter(r =>
+                            r.name.toLowerCase().includes(searchRepQuery.toLowerCase()) ||
+                            r.code.toLowerCase().includes(searchRepQuery.toLowerCase())
+                          ).length === 0 && (
+                              <div style={{ padding: '0.75rem 1rem', color: 'var(--text-muted)' }}>لا توجد نتائج مطابقة</div>
+                            )}
+                        </div>
+                      )}
+
+                      {newTx.repId && (
+                        <div style={{ marginTop: '0.5rem', fontSize: '0.85rem', color: 'var(--primary)', fontWeight: 'bold' }}>
+                          ✓ تم اختيار المندوب: {selectedRepName}
+                        </div>
+                      )}
                     </div>
                   )}
 
-                  <div style={{ display: 'grid', gridTemplateColumns: (newTx.payment_method === 'bank_transfer' && txSourceType !== 'bank') ? '1fr 1fr' : '1fr', gap: '1rem', marginBottom: '1.5rem' }}>
-                    {newTx.payment_method === 'bank_transfer' && txSourceType !== 'bank' && (
-                      <div className="form-group">
-                        <label>البنك المصدر للصرف <span style={{ color: 'var(--danger)' }}>*</span></label>
+                  {/* Direct Safe Info Notice */}
+                  {txSourceType === 'direct' && (
+                    <div style={{ marginBottom: '1.5rem', padding: '1rem', background: 'rgba(255, 255, 255, 0.02)', borderRadius: '8px', border: '1px dashed var(--border-color)', fontSize: '0.9rem', color: 'var(--text-secondary)' }}>
+                      {newTx.type === 'withdrawal'
+                        ? 'ℹ️ سيتم تسجيل العملية كحركة صرف نثريات ومصاريف عامة مباشرة دون ربطها بموظف.'
+                        : 'ℹ️ سيتم تسجيل العملية كحركة توريد مباشرة بالخزينة دون ربطها بمندوب.'
+                      }
+                    </div>
+                  )}
+
+                  {/* DEPOSIT FROM BANK OR SPLIT DEPOSIT FIELDS */}
+                  {newTx.type === 'deposit' && txSourceType === 'bank' ? (
+                    <>
+                      {/* Bank selection */}
+                      <div className="form-group" style={{ marginBottom: '1.5rem' }}>
+                        <label>البنك المورِّد منه <span style={{ color: 'var(--danger)' }}>*</span></label>
                         <select
                           value={newTx.bankId || ''}
                           onChange={(e) => setNewTx(prev => ({ ...prev, bankId: e.target.value }))}
@@ -6376,2170 +6114,2490 @@ ${tx.notes ? `<div class="notes-box"><strong>ملاحظات:</strong>${tx.notes}
                           ))}
                         </select>
                       </div>
-                    )}
 
-                    {txSourceType !== 'bank' && (
-                      <div className="form-group">
-                        <label>نوع الصرف <span style={{ color: 'var(--danger)' }}>*</span></label>
-                        <select
-                          value={newTx.withdrawal_sub_type && newTx.withdrawal_sub_type.startsWith('car') ? 'car' : (newTx.withdrawal_sub_type || '')}
-                          onChange={(e) => {
-                            const val = e.target.value;
-                            if (val === 'car') {
-                              setNewTx(prev => ({ ...prev, withdrawal_sub_type: 'car_gas' }));
-                            } else {
-                              setNewTx(prev => ({ ...prev, withdrawal_sub_type: val }));
-                            }
-                          }}
-                          required
-                        >
-                          <option value="">اختر نوع الصرف...</option>
-                          {getWithdrawalSubTypes().map(opt => (
-                            <option key={opt.value} value={opt.value}>{opt.label}</option>
-                          ))}
-                        </select>
-                      </div>
-                    )}
-                  </div>
-
-                  {newTx.withdrawal_sub_type && newTx.withdrawal_sub_type.startsWith('car') && (
-                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem', marginBottom: '1.5rem', paddingRight: '0.75rem', borderRight: '3px solid var(--primary)' }}>
-                      <div className="form-group">
-                        <label>السيارة <span style={{ color: 'var(--danger)' }}>*</span></label>
-                        <select
-                          value={newTx.carId || ''}
-                          onChange={(e) => setNewTx(prev => ({ ...prev, carId: e.target.value }))}
-                          required
-                        >
-                          <option value="">اختر السيارة...</option>
-                          {carsList.map(c => (
-                            <option key={c.id} value={c.id}>
-                              {c.plate_letters && c.plate_numbers ? `${c.plate_letters} - ${c.plate_numbers}` : c.plate_number}
-                              {c.driver_name ? ` — 👤 ${c.driver_name}` : ''}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                      <div className="form-group">
-                        <label>بند مصروفات السيارة <span style={{ color: 'var(--danger)' }}>*</span></label>
-                        <select
-                          value={newTx.withdrawal_sub_type}
-                          onChange={(e) => setNewTx(prev => ({ ...prev, withdrawal_sub_type: e.target.value }))}
-                          required
-                        >
-                          <option value="car_gas">⛽ جاز</option>
-                          <option value="car_oil">🛢️ زيت</option>
-                          <option value="car_other">🔧 مصاريف أخرى</option>
-                        </select>
-                      </div>
-                    </div>
-                  )}
-
-                  <div style={{ display: 'grid', gridTemplateColumns: newTx.payment_method === 'bank_transfer' ? '1fr 1fr' : '1fr', gap: '1rem', marginBottom: '1.5rem' }}>
-                    <div className="form-group">
-                      <label>قيمة المبلغ المطلوب صرفه <span style={{ color: 'var(--danger)' }}>*</span></label>
-                      <div style={{ position: 'relative', marginTop: '0.25rem' }}>
-                        <input
-                          type="number"
-                          step="0.01"
-                          min="0.01"
-                          placeholder="0.00"
-                          value={newTx.amount}
-                          onChange={(e) => setNewTx(prev => ({ ...prev, amount: e.target.value }))}
-                          required
-                          style={{ width: '100%', paddingLeft: '3.5rem' }}
-                        />
-                        <span style={{ position: 'absolute', left: '1.2rem', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)', fontWeight: 'bold' }}>ج.م</span>
-                      </div>
-                    </div>
-
-                    {newTx.payment_method === 'bank_transfer' && (
-                      <div className="form-group">
-                        <label>التوكيل (اختياري)</label>
+                      {/* Agency selection */}
+                      <div className="form-group" style={{ marginBottom: '1.5rem' }}>
+                        <label>التوكيل التابع له</label>
                         <select
                           value={newTx.agencyId || ''}
                           onChange={(e) => setNewTx(prev => ({ ...prev, agencyId: e.target.value }))}
                         >
-                          <option value="">🏛️ الخزنة العامة (عام للشركة)</option>
+                          <option value="">🏛️ الخزنة العامة (بدون توكيل)</option>
                           {agencies.map(a => (
                             <option key={a.id} value={a.id}>{a.name} ({a.code})</option>
                           ))}
                         </select>
                       </div>
-                    )}
-                  </div>
-                </>
-              ) : newTx.type === 'company_transfer' ? (
-                <>
-                  {txSourceType === 'bank' && (
-                    <div className="form-group" style={{ marginBottom: '1.5rem' }}>
-                      <label>الحساب البنكي المصدر للتحويل <span style={{ color: 'var(--danger)' }}>*</span></label>
-                      <select
-                        value={newTx.bankId || ''}
-                        onChange={(e) => setNewTx(prev => ({ ...prev, bankId: e.target.value }))}
-                        required
-                      >
-                        <option value="">اختر الحساب البنكي...</option>
-                        {banks.map(b => (
-                          <option key={b.id} value={b.id}>{b.name} ({b.code}) — {b.account_number}</option>
-                        ))}
-                      </select>
-                    </div>
-                  )}
 
-                  <div className="form-group" style={{ marginBottom: '1.5rem' }}>
-                    <label>الشركة أو المورد المستلم <span style={{ color: 'var(--danger)' }}>*</span></label>
-                    <select
-                      value={newTx.companyId || ''}
-                      onChange={(e) => setNewTx(prev => ({ ...prev, companyId: e.target.value }))}
-                      required
-                    >
-                      <option value="">اختر الشركة...</option>
-                      {companies.map(c => (
-                        <option key={c.id} value={c.id}>{c.name} ({c.code})</option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div className="form-group" style={{ marginBottom: '1.5rem' }}>
-                    <label>قيمة المبلغ المراد تحويله <span style={{ color: 'var(--danger)' }}>*</span></label>
-                    <div style={{ position: 'relative', marginTop: '0.25rem' }}>
-                      <input
-                        type="number"
-                        step="0.01"
-                        min="0.01"
-                        placeholder="0.00"
-                        value={newTx.amount}
-                        onChange={(e) => setNewTx(prev => ({ ...prev, amount: e.target.value }))}
-                        required
-                        style={{ width: '100%', paddingLeft: '3.5rem' }}
-                      />
-                      <span style={{ position: 'absolute', left: '1.2rem', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)', fontWeight: 'bold' }}>ج.م</span>
-                    </div>
-                  </div>
-                </>
-              ) : null}
-
-              {/* Exchange Representative and Denomination Fields */}
-              {newTx.type === 'exchange' && (
-                <>
-                  <div className="form-group" style={{ marginBottom: '1.5rem', position: 'relative' }}>
-                    <label>المندوب طالب الفك (اختياري)</label>
-                    <input
-                      type="text"
-                      placeholder="ابحث باسم المندوب أو كوده (اتركه فارغاً لخزينة مباشرة)..."
-                      value={searchRepQuery}
-                      onChange={(e) => {
-                        setSearchRepQuery(e.target.value);
-                        setShowRepSuggestions(true);
-                        if (!e.target.value) {
-                          setNewTx(prev => ({ ...prev, repId: '' }));
-                        }
-                      }}
-                      onFocus={() => setShowRepSuggestions(true)}
-                    />
-                    {showRepSuggestions && searchRepQuery && (
-                      <div className="suggestions-box">
-                        {reps
-                          .filter(r =>
-                            r.name.toLowerCase().includes(searchRepQuery.toLowerCase()) ||
-                            r.code.toLowerCase().includes(searchRepQuery.toLowerCase())
-                          )
-                          .map(rep => (
-                            <div
-                              key={rep.id}
-                              className="suggestion-item"
-                              onClick={() => {
-                                setNewTx(prev => ({ ...prev, repId: rep.id }));
-                                setSearchRepQuery(`${rep.name} (${rep.code})`);
-                                setShowRepSuggestions(false);
-                              }}
-                            >
-                              <strong>{rep.code}</strong> — {rep.name}
-                            </div>
-                          ))}
-                        {reps.filter(r =>
-                          r.name.toLowerCase().includes(searchRepQuery.toLowerCase()) ||
-                          r.code.toLowerCase().includes(searchRepQuery.toLowerCase())
-                        ).length === 0 && (
-                            <div style={{ padding: '0.75rem 1rem', color: 'var(--text-muted)' }}>لا توجد نتائج مطابقة</div>
-                          )}
-                      </div>
-                    )}
-                    {newTx.repId && (
-                      <div style={{ marginTop: '0.5rem', fontSize: '0.85rem', color: 'var(--primary)', fontWeight: 'bold' }}>
-                        ✓ تم اختيار المندوب: {selectedRepName}
-                      </div>
-                    )}
-                  </div>
-
-                  <div className="denom-section" style={{ background: 'rgba(255, 255, 255, 0.01)', border: '1px solid var(--border-color)', borderRadius: '12px', padding: '1.25rem', marginBottom: '1.5rem' }}>
-                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1.5rem' }}>
-                      {/* Incoming Column */}
-                      <div>
-                        <h4 style={{ fontSize: '0.9rem', color: 'var(--success)', marginBottom: '1rem', display: 'flex', alignItems: 'center', gap: '0.4rem', fontWeight: 800 }}>
-                          <span>📥 فئات مستلمة (واردة)</span>
-                        </h4>
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
-                          {[200, 100, 50, 20, 10, 5, 1].map((denom) => (
-                            <div className="denom-input-group" key={`inc-${denom}`} style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', padding: '0.2rem 0.5rem' }}>
-                              <span style={{ fontSize: '0.8rem', fontWeight: 'bold' }}>{denom} ج.م</span>
-                              <input
-                                type="number"
-                                min="0"
-                                placeholder="0"
-                                value={incomingDenominations[`denom_${denom}`] || ''}
-                                onChange={(e) => {
-                                  const val = Math.max(0, parseInt(e.target.value) || 0);
-                                  setIncomingDenominations(prev => ({ ...prev, [`denom_${denom}`]: val }));
-                                }}
-                                style={{ width: '60px', border: 'none', background: 'transparent', textAlign: 'center', padding: '0.2rem', fontWeight: 'bold', color: '#fff' }}
-                              />
-                            </div>
-                          ))}
-                        </div>
-                        {/* Incoming Total */}
-                        {(() => {
-                          const total = [200, 100, 50, 20, 10, 5, 1].reduce((sum, d) => sum + (Number(incomingDenominations[`denom_${d}`] || 0) * d), 0);
-                          return (
-                            <div style={{ marginTop: '1rem', textAlign: 'center', fontWeight: 'bold', color: 'var(--success)', fontSize: '0.95rem' }}>
-                              المجموع: {total.toLocaleString()} ج.م
-                            </div>
-                          );
-                        })()}
-                      </div>
-
-                      {/* Outgoing Column */}
-                      <div>
-                        <h4 style={{ fontSize: '0.9rem', color: 'var(--danger)', marginBottom: '1rem', display: 'flex', alignItems: 'center', gap: '0.4rem', fontWeight: 800 }}>
-                          <span>📤 فئات مسلمة (صادرة)</span>
-                        </h4>
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
-                          {[200, 100, 50, 20, 10, 5, 1].map((denom) => (
-                            <div className="denom-input-group" key={`out-${denom}`} style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', padding: '0.2rem 0.5rem' }}>
-                              <span style={{ fontSize: '0.8rem', fontWeight: 'bold' }}>{denom} ج.م</span>
-                              <input
-                                type="number"
-                                min="0"
-                                placeholder="0"
-                                value={outgoingDenominations[`denom_${denom}`] || ''}
-                                onChange={(e) => {
-                                  const val = Math.max(0, parseInt(e.target.value) || 0);
-                                  setOutgoingDenominations(prev => ({ ...prev, [`denom_${denom}`]: val }));
-                                }}
-                                style={{ width: '60px', border: 'none', background: 'transparent', textAlign: 'center', padding: '0.2rem', fontWeight: 'bold', color: '#fff' }}
-                              />
-                            </div>
-                          ))}
-                        </div>
-                        {/* Outgoing Total */}
-                        {(() => {
-                          const total = [200, 100, 50, 20, 10, 5, 1].reduce((sum, d) => sum + (Number(outgoingDenominations[`denom_${d}`] || 0) * d), 0);
-                          return (
-                            <div style={{ marginTop: '1rem', textAlign: 'center', fontWeight: 'bold', color: 'var(--danger)', fontSize: '0.95rem' }}>
-                              المجموع: {total.toLocaleString()} ج.م
-                            </div>
-                          );
-                        })()}
-                      </div>
-                    </div>
-
-                    {/* Summary & Match Validation */}
-                    {(() => {
-                      const incTotal = [200, 100, 50, 20, 10, 5, 1].reduce((sum, d) => sum + (Number(incomingDenominations[`denom_${d}`] || 0) * d), 0);
-                      const outTotal = [200, 100, 50, 20, 10, 5, 1].reduce((sum, d) => sum + (Number(outgoingDenominations[`denom_${d}`] || 0) * d), 0);
-                      const diff = incTotal - outTotal;
-                      const isMatch = incTotal > 0 && Math.abs(diff) < 0.01;
-
-                      return (
-                        <div style={{ marginTop: '1.5rem', paddingTop: '1rem', borderTop: '1px dashed var(--border-color)', display: 'flex', justifyContent: 'center' }}>
-                          {incTotal === 0 && outTotal === 0 ? (
-                            <span style={{ color: 'var(--text-muted)', fontSize: '0.85rem' }}>قم بإدخال الفئات للتبديل والتسوية</span>
-                          ) : isMatch ? (
-                            <span style={{ color: 'var(--success)', fontWeight: 'bold', fontSize: '1rem' }}>
-                              ✓ متطابق ({incTotal.toLocaleString()} ج.م)
-                            </span>
-                          ) : (
-                            <span style={{ color: 'var(--danger)', fontWeight: 'bold', fontSize: '0.9rem' }}>
-                              ⚠️ غير متطابق! الفارق: {diff.toLocaleString()} ج.م
-                            </span>
-                          )}
-                        </div>
-                      );
-                    })()}
-                  </div>
-                </>
-              )}
-
-              {/* Cash Denominations Calculator - FOR DEPOSITS WITH CASH ONLY */}
-              {newTx.type !== 'exchange' && newTx.type === 'deposit' && (txSourceType === 'bank' ? (parseFloat(newTx.amount) || 0) > 0 : (parseFloat(newTx.cashAmount) || 0) > 0) && (
-                <div className="denom-section">
-                  <div className="denom-section-title">
-                    <span>💵 فئات المبالغ النقدية</span>
-                    <button
-                      type="button"
-                      className="btn btn-secondary"
-                      style={{ padding: '0.2rem 0.5rem', fontSize: '0.75rem' }}
-                      onClick={() => {
-                        const amt = newTx.type === 'withdrawal'
-                          ? (parseFloat(newTx.amount) || 0)
-                          : (txSourceType === 'bank' ? (parseFloat(newTx.amount) || 0) : (parseFloat(newTx.cashAmount) || 0));
-                        let remaining = amt;
-                        const breakdown = { denom_200: 0, denom_100: 0, denom_50: 0, denom_20: 0, denom_10: 0, denom_5: 0, denom_1: 0 };
-
-                        breakdown.denom_200 = Math.floor(remaining / 200); remaining %= 200;
-                        breakdown.denom_100 = Math.floor(remaining / 100); remaining %= 100;
-                        breakdown.denom_50 = Math.floor(remaining / 50); remaining %= 50;
-                        breakdown.denom_20 = Math.floor(remaining / 20); remaining %= 20;
-                        breakdown.denom_10 = Math.floor(remaining / 10); remaining %= 10;
-                        breakdown.denom_5 = Math.floor(remaining / 5); remaining %= 5;
-                        breakdown.denom_1 = Math.floor(remaining);
-
-                        setDenominations(breakdown);
-                      }}
-                    >
-                      💡 ملء تلقائي للفئات
-                    </button>
-                  </div>
-
-                  <div className="denom-grid">
-                    {[200, 100, 50, 20, 10, 5, 1].map((denom) => (
-                      <div className="denom-input-group" key={denom}>
-                        <span className="denom-label">{denom} ج.م</span>
-                        <div className="denom-input-row">
+                      {/* Amount input field */}
+                      <div className="form-group" style={{ marginBottom: '1.5rem' }}>
+                        <label>قيمة المبلغ المورد من البنك <span style={{ color: 'var(--danger)' }}>*</span></label>
+                        <div style={{ position: 'relative', marginTop: '0.25rem' }}>
                           <input
                             type="number"
-                            min="0"
-                            placeholder="0"
-                            value={denominations[`denom_${denom}`] || ''}
-                            onChange={(e) => {
-                              const val = Math.max(0, parseInt(e.target.value) || 0);
-                              setDenominations(prev => ({ ...prev, [`denom_${denom}`]: val }));
-                            }}
+                            step="0.01"
+                            min="0.01"
+                            placeholder="0.00"
+                            value={newTx.amount}
+                            onChange={(e) => setNewTx(prev => ({ ...prev, amount: e.target.value }))}
+                            required
+                            style={{ width: '100%', paddingLeft: '3.5rem' }}
                           />
+                          <span style={{ position: 'absolute', left: '1.2rem', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)', fontWeight: 'bold' }}>ج.م</span>
                         </div>
                       </div>
-                    ))}
-                  </div>
+                    </>
+                  ) : newTx.type === 'deposit' ? (
+                    <>
+                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem', marginBottom: '1.5rem' }}>
+                        {/* Cash portion */}
+                        <div className="form-group">
+                          <label>💵 المبلغ النقدي (الخزينة)</label>
+                          <div style={{ position: 'relative', marginTop: '0.25rem' }}>
+                            <input
+                              type="number"
+                              step="0.01"
+                              min="0"
+                              placeholder="0.00"
+                              value={newTx.cashAmount}
+                              onChange={(e) => setNewTx(prev => ({ ...prev, cashAmount: e.target.value }))}
+                              style={{ width: '100%', paddingLeft: '3rem' }}
+                            />
+                            <span style={{ position: 'absolute', left: '1rem', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)', fontSize: '0.8rem' }}>ج.م</span>
+                          </div>
+                        </div>
 
-                  {/* Calculator Summary */}
-                  {(() => {
-                    const totalCalculated =
-                      (Number(denominations.denom_200 || 0) * 200) +
-                      (Number(denominations.denom_100 || 0) * 100) +
-                      (Number(denominations.denom_50 || 0) * 50) +
-                      (Number(denominations.denom_20 || 0) * 20) +
-                      (Number(denominations.denom_10 || 0) * 10) +
-                      (Number(denominations.denom_5 || 0) * 5) +
-                      (Number(denominations.denom_1 || 0) * 1);
-                    const expectedAmount = newTx.type === 'withdrawal'
-                      ? (parseFloat(newTx.amount) || 0)
-                      : (txSourceType === 'bank' ? (parseFloat(newTx.amount) || 0) : (parseFloat(newTx.cashAmount) || 0));
-                    const diff = expectedAmount - totalCalculated;
-                    const isMatch = Math.abs(diff) < 0.01;
-
-                    return (
-                      <div className="denom-calc-summary">
-                        <span className="denom-total-label">إجمالي الفئات:</span>
-                        <span className={`denom-total-value ${isMatch ? 'match' : 'mismatch'}`}>
-                          {totalCalculated.toLocaleString()} ج.م
-                          {expectedAmount > 0 && (
-                            <span style={{ fontSize: '0.8rem', marginRight: '0.5rem', fontWeight: 500 }}>
-                              {isMatch ? '✓ متطابق' : `(المتبقي: ${diff.toLocaleString()} ج.م)`}
-                            </span>
-                          )}
-                        </span>
+                        {/* Bank transfer portion */}
+                        <div className="form-group">
+                          <label>🏦 تحويل بنكي / كاش (محفظة)</label>
+                          <div style={{ position: 'relative', marginTop: '0.25rem' }}>
+                            <input
+                              type="number"
+                              step="0.01"
+                              min="0"
+                              placeholder="0.00"
+                              value={newTx.bankTransferAmount}
+                              onChange={(e) => setNewTx(prev => ({ ...prev, bankTransferAmount: e.target.value }))}
+                              style={{ width: '100%', paddingLeft: '3rem' }}
+                            />
+                            <span style={{ position: 'absolute', left: '1rem', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)', fontSize: '0.8rem' }}>ج.م</span>
+                          </div>
+                        </div>
                       </div>
-                    );
-                  })()}
-                </div>
-              )}
 
-              {/* Notes */}
-              <div className="form-group" style={{ marginBottom: '2rem' }}>
-                <label>ملاحظات إضافية</label>
-                <textarea
-                  rows="3"
-                  placeholder="اكتب أي ملاحظات أو تفاصيل عن الحركة..."
-                  value={newTx.notes}
-                  onChange={(e) => setNewTx(prev => ({ ...prev, notes: e.target.value }))}
-                ></textarea>
-              </div>
-
-              {/* Submit */}
-              <button
-                type="submit"
-                className="btn btn-primary"
-                style={{
-                  width: '100%',
-                  background: newTx.type === 'deposit' ? 'var(--success)' : newTx.type === 'withdrawal' ? 'var(--danger)' : newTx.type === 'company_transfer' ? '#06b6d4' : '#7c3aed',
-                  fontSize: '1.1rem',
-                  padding: '0.9rem',
-                  boxShadow: newTx.type === 'exchange' ? '0 4px 12px rgba(124, 58, 237, 0.2)' : newTx.type === 'company_transfer' ? '0 4px 12px rgba(6, 182, 212, 0.2)' : ''
-                }}
-                disabled={txSubmitting || (() => {
-                  if (newTx.type !== 'exchange') return false;
-                  const incTotal = [200, 100, 50, 20, 10, 5, 1].reduce((sum, d) => sum + (Number(incomingDenominations[`denom_${d}`] || 0) * d), 0);
-                  const outTotal = [200, 100, 50, 20, 10, 5, 1].reduce((sum, d) => sum + (Number(outgoingDenominations[`denom_${d}`] || 0) * d), 0);
-                  return incTotal === 0 || Math.abs(incTotal - outTotal) > 0.01;
-                })()}
-              >
-                {txSubmitting
-                  ? '⏳ جاري التسجيل والحفظ...'
-                  : newTx.type === 'deposit'
-                    ? '📥 تأكيد عملية التوريد'
-                    : newTx.type === 'withdrawal'
-                      ? '📤 تأكيد عملية الصرف'
-                      : newTx.type === 'company_transfer'
-                        ? (currentUser.role === 'manager' ? '🏢 تنفيذ الحوالة للشركة' : '🏢 طلب إذن تحويل للشركة')
-                        : currentUser.role === 'manager'
-                          ? '🔄 تنفيذ عملية التسوية والفك'
-                          : '🔄 طلب إذن تسوية وفك فئات'}
-              </button>
-            </form>
-          )}
-        </div>
-      )}
-
-      {/* DRIVER PORTAL TAB */}
-      {activeTab === 'driver-portal' && (
-        <DriverPortal user={currentUser} onLogout={handleLogout} />
-      )}
-
-      {/* REPRESENTATIVE DASHBOARD TAB */}
-      {activeTab === 'rep-dashboard' && (
-        <div className="rep-dashboard-container" style={{ direction: 'rtl' }}>
-          {/* Period Filter Header Bar */}
-          <div style={{
-            display: 'flex', justifyContent: 'space-between', alignItems: 'center',
-            background: 'var(--panel-bg)', border: '1px solid var(--border-color)',
-            padding: '0.85rem 1.25rem', borderRadius: '16px', marginBottom: '1.25rem',
-            flexWrap: 'wrap', gap: '1rem'
-          }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
-              <span style={{ fontSize: '1.3rem' }}>📅</span>
-              <div>
-                <div style={{ fontWeight: 800, fontSize: '0.95rem', color: 'var(--text-primary)' }}>
-                  عرض التوريد: {repFilterPeriod === 'current_month'
-                    ? `الشهر الحالي (${getArabicMonthName(new Date().getMonth() + 1, new Date().getFullYear())})`
-                    : repFilterPeriod === 'all'
-                    ? 'سجل التوريدات الكلي (جميع الفترات)'
-                    : `شهر ${getArabicMonthName(repFilterMonth, repFilterYear)}`}
-                </div>
-                <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
-                  {repFilterPeriod === 'current_month' ? 'يتم عرض توريدات ومعاملات الشهر الحالي فقط' : 'عرض التوريدات والمعاملات حسب الفلتر المختار'}
-                </div>
-              </div>
-            </div>
-
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
-              <button
-                className={`btn ${repFilterPeriod === 'current_month' ? 'btn-primary' : 'btn-secondary'}`}
-                style={{ padding: '0.4rem 0.8rem', fontSize: '0.82rem' }}
-                onClick={() => {
-                  setRepFilterPeriod('current_month');
-                  loadRepLedger('current_month');
-                }}
-              >
-                📅 الشهر الحالي
-              </button>
-              <button
-                className={`btn ${repFilterPeriod === 'all' ? 'btn-primary' : 'btn-secondary'}`}
-                style={{ padding: '0.4rem 0.8rem', fontSize: '0.82rem' }}
-                onClick={() => {
-                  setRepFilterPeriod('all');
-                  loadRepLedger('all');
-                }}
-              >
-                🌐 كل الفترات
-              </button>
-
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.3rem', marginRight: '0.3rem' }}>
-                <select
-                  value={repFilterMonth}
-                  onChange={(e) => {
-                    const m = parseInt(e.target.value);
-                    setRepFilterMonth(m);
-                    setRepFilterPeriod('custom');
-                    loadRepLedger('custom', m, repFilterYear);
-                  }}
-                  style={{ padding: '0.35rem 0.6rem', fontSize: '0.8rem', borderRadius: '8px', border: '1px solid var(--border-color)', background: 'var(--bg-card)', color: 'var(--text-primary)' }}
-                >
-                  {[1,2,3,4,5,6,7,8,9,10,11,12].map(m => (
-                    <option key={m} value={m}>{getArabicMonthName(m, '').trim()}</option>
-                  ))}
-                </select>
-                <select
-                  value={repFilterYear}
-                  onChange={(e) => {
-                    const y = parseInt(e.target.value);
-                    setRepFilterYear(y);
-                    setRepFilterPeriod('custom');
-                    loadRepLedger('custom', repFilterMonth, y);
-                  }}
-                  style={{ padding: '0.35rem 0.6rem', fontSize: '0.8rem', borderRadius: '8px', border: '1px solid var(--border-color)', background: 'var(--bg-card)', color: 'var(--text-primary)' }}
-                >
-                  {[2024, 2025, 2026, 2027].map(y => (
-                    <option key={y} value={y}>{y}</option>
-                  ))}
-                </select>
-              </div>
-            </div>
-          </div>
-
-          {repLedgerLoading && !repLedgerData ? (
-            <div className="no-data-msg">جاري تحميل البيانات... ⏳</div>
-          ) : !repLedgerData ? (
-            <div className="no-data-msg">لا توجد بيانات متاحة لحسابك حالياً.</div>
-          ) : (
-            <>
-              {/* Rep Balance Card */}
-              <div style={{
-                background: 'linear-gradient(135deg, rgba(14,165,233,0.15) 0%, rgba(3,105,161,0.08) 100%)',
-                border: '2px solid rgba(14,165,233,0.35)',
-                borderRadius: '20px', padding: '2rem',
-                position: 'relative', overflow: 'hidden',
-                marginBottom: '2rem'
-              }}>
-                <div style={{ position: 'absolute', top: '-20px', left: '-20px', width: '120px', height: '120px', background: 'rgba(14,165,233,0.08)', borderRadius: '50%' }} />
-                <div style={{ position: 'relative' }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem' }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
-                      <span style={{ fontSize: '1.8rem' }}>👤</span>
-                      <span style={{ fontSize: '0.95rem', fontWeight: 700, color: '#38bdf8', textTransform: 'uppercase' }}>
-                        المندوب: {repLedgerData.representative.name} ({repLedgerData.representative.code})
-                      </span>
-                    </div>
-                    <span style={{
-                      background: 'rgba(14,165,233,0.2)', color: '#38bdf8',
-                      padding: '0.3rem 0.8rem', borderRadius: '20px',
-                      fontSize: '0.8rem', fontWeight: 800, border: '1px solid rgba(14,165,233,0.3)'
-                    }}>
-                      📆 {repLedgerData.period === 'all' ? 'السجل الكلي (جميع الفترات)' : `توريدات شهر ${getArabicMonthName(repLedgerData.selectedMonth, repLedgerData.selectedYear)}`}
-                    </span>
-                  </div>
-
-                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '2rem' }}>
-                    <div>
-                      <div style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', marginBottom: '0.2rem' }}>
-                        {repLedgerData.period === 'all' ? 'إجمالي رصيد التوريد الكلي' : `إجمالي توريد شهر ${getArabicMonthName(repLedgerData.selectedMonth, repLedgerData.selectedYear)}`}
-                      </div>
-                      <div style={{ fontSize: '2.5rem', fontWeight: 900, color: '#0ea5e9', letterSpacing: '-1px', lineHeight: 1 }}>
-                        {(repLedgerData.summary.balance ?? 0).toLocaleString('en-US', { minimumFractionDigits: 2 })}
-                        <span style={{ fontSize: '1rem', fontWeight: 400, color: '#7dd3fc', marginRight: '0.4rem' }}>ج.م</span>
-                      </div>
-                    </div>
-
-                    <div style={{ display: 'flex', flexDirection: 'column', justifyContent: 'center', borderRight: '1px solid rgba(255,255,255,0.1)', paddingRight: '2rem' }}>
-                      <div style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>الهاتف: {repLedgerData.representative.phone || 'غير مسجل'}</div>
-                      <div style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>التوكيل: {repLedgerData.representative.agency_name}</div>
-                      <div style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>المشرف: {repLedgerData.representative.supervisor_name || 'بدون مشرف'}</div>
-                    </div>
-                  </div>
-
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '1rem', marginTop: '1.5rem', borderTop: '1px solid rgba(255,255,255,0.1)', paddingTop: '1.5rem' }}>
-                    <div style={{ background: 'rgba(16,185,129,0.05)', padding: '0.75rem 1rem', borderRadius: '12px', border: '1px solid rgba(16,185,129,0.15)' }}>
-                      <div style={{ fontSize: '0.75rem', color: '#34d399', marginBottom: '0.1rem' }}>التوريدات النقدية (نقداً)</div>
-                      <strong style={{ color: '#10b981', fontSize: '1.1rem' }}>{(repLedgerData.summary.cashDeposits ?? 0).toLocaleString('en-US')} ج.م</strong>
-                    </div>
-                    <div style={{ background: 'rgba(124,58,237,0.05)', padding: '0.75rem 1rem', borderRadius: '12px', border: '1px solid rgba(124,58,237,0.15)' }}>
-                      <div style={{ fontSize: '0.75rem', color: '#c4b5fd', marginBottom: '0.1rem' }}>تحويلات البنك</div>
-                      <strong style={{ color: '#a78bfa', fontSize: '1.1rem' }}>{(repLedgerData.summary.bankTransferDeposits ?? 0).toLocaleString('en-US')} ج.م</strong>
-                    </div>
-                    <div style={{ background: 'rgba(239,68,68,0.05)', padding: '0.75rem 1rem', borderRadius: '12px', border: '1px solid rgba(239,68,68,0.15)' }}>
-                      <div style={{ fontSize: '0.75rem', color: '#f87171', marginBottom: '0.1rem' }}>إجمالي الصرف الفعلي</div>
-                      <strong style={{ color: '#ef4444', fontSize: '1.1rem' }}>{(repLedgerData.summary.totalWithdrawals ?? 0).toLocaleString('en-US')} ج.م</strong>
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              {/* Transactions History Table */}
-              <div className="panel">
-                <div className="panel-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <h2 className="panel-title">📃 طلبات العمليات وكشف حسابي</h2>
-                  <button className="btn btn-secondary" onClick={loadRepLedger} disabled={repLedgerLoading} style={{ padding: '0.4rem 0.8rem', fontSize: '0.8rem' }}>
-                    🔄 تحديث البيانات
-                  </button>
-                </div>
-
-                <div className="table-container" style={{ margin: 0 }}>
-                  {repLedgerData.transactions.length === 0 ? (
-                    <div className="no-data-msg" style={{ padding: '2rem' }}>لا توجد عمليات مسجلة لحسابك بعد.</div>
-                  ) : (
-                    <table>
-                      <thead>
-                        <tr>
-                          <th>رقم الإيصال</th>
-                          <th>التاريخ والوقت</th>
-                          <th>النوع</th>
-                          <th>طريقة الدفع / بند الصرف</th>
-                          <th>المبلغ</th>
-                          <th>حالة الطلب</th>
-                          <th>ملاحظات</th>
-                          <th>إجراءات</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {repLedgerData.transactions.map((tx) => {
-                          const idStr = String(tx.id).padStart(6, '0');
-                          const txDate = new Date(tx.date).toLocaleString('en-US');
-
-                          let statusLabel = 'مكتمل';
-                          let statusClass = 'approved';
-
-                          if (tx.status === 'pending_receipt') {
-                            statusLabel = '⏳ بانتظار استلام الحسابات';
-                            statusClass = 'pending';
-                          } else if (tx.status === 'pending') {
-                            statusLabel = '⏳ بانتظار موافقة المدير';
-                            statusClass = 'pending';
-                          } else if (tx.status === 'approved') {
-                            statusLabel = tx.type === 'deposit' ? '✔️ تم الاستلام' : '🔑 معتمد - بانتظار الصرف';
-                            statusClass = 'approved';
-                          } else if (tx.status === 'disbursed') {
-                            statusLabel = '💵 تم الصرف والاستلام';
-                            statusClass = 'approved';
-                          } else if (tx.status === 'rejected') {
-                            statusLabel = '❌ مرفوض';
-                            statusClass = 'rejected';
-                          }
-
-                          const displayPaymentOrSubType = tx.type === 'deposit'
-                            ? (tx.payment_method === 'bank_transfer' ? '🏧 تحويل بنكي' : '💵 نقدي بالخزينة')
-                            : (tx.withdrawal_sub_type === 'salary' ? '💸 راتب' : tx.withdrawal_sub_type === 'commission' ? '💼 عمولة' : tx.withdrawal_sub_type === 'car' ? '🚗 مصاريف سيارة' : `📤 صرف: ${tx.withdrawal_sub_type || 'عام'}`);
-
-                          return (
-                            <tr key={tx.id}>
-                              <td><strong>TX-{idStr}</strong></td>
-                              <td>{txDate}</td>
-                              <td>
-                                <span className={`badge badge-${tx.type === 'deposit' ? 'wholesale' : 'retail'}`}>
-                                  {tx.type === 'deposit' ? '📥 توريد إيداع' : '📤 إذن صرف'}
-                                </span>
-                              </td>
-                              <td>{displayPaymentOrSubType}</td>
-                              <td>
-                                <span className={`amount-${tx.type}`} style={{ fontWeight: 'bold' }}>
-                                  {tx.type === 'withdrawal' ? '-' : ''}
-                                  {Number(tx.amount).toLocaleString('en-US', { minimumFractionDigits: 2 })} ج.م
-                                </span>
-                              </td>
-                              <td>
-                                <span className={`status-badge-inline status-${tx.status || 'approved'}`} style={{
-                                  padding: '0.3rem 0.6rem',
-                                  borderRadius: '6px',
-                                  fontSize: '0.8rem',
-                                  fontWeight: 'bold',
-                                  background: tx.status === 'pending_receipt' ? 'rgba(245,158,11,0.15)' : tx.status === 'pending' ? 'rgba(234,179,8,0.15)' : tx.status === 'rejected' ? 'rgba(239,68,68,0.15)' : 'rgba(16,185,129,0.15)',
-                                  color: tx.status === 'pending_receipt' ? '#fbbf24' : tx.status === 'pending' ? '#eab308' : tx.status === 'rejected' ? '#f87171' : '#34d399'
-                                }}>
-                                  {statusLabel}
-                                </span>
-                              </td>
-                              <td style={{ maxWidth: '200px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={tx.notes}>
-                                {tx.notes || '—'}
-                              </td>
-                              <td>
-                                <button
-                                  className="btn btn-secondary"
-                                  style={{ padding: '0.3rem 0.6rem', fontSize: '0.75rem', backgroundColor: 'rgba(14,165,233,0.08)', color: 'var(--primary)', borderColor: 'rgba(14,165,233,0.2)' }}
-                                  onClick={() => handlePrintReceipt({
-                                    ...tx,
-                                    rep_name: repLedgerData.representative.name,
-                                    rep_code: repLedgerData.representative.code,
-                                    agency_name: repLedgerData.representative.agency_name
-                                  })}
-                                >
-                                  🖨️ طباعة الإيصال
-                                </button>
-                              </td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
-                  )}
-                </div>
-              </div>
-            </>
-          )}
-        </div>
-      )}
-
-      {/* REPRESENTATIVE REQUEST NEW TRANSACTION TAB */}
-      {activeTab === 'rep-new-tx' && (
-        <div className="panel" style={{ maxWidth: '600px', margin: '0 auto', direction: 'rtl' }}>
-          <div className="panel-header">
-            <h2 className="panel-title">💸 طلب حركة جديدة (توريد / إذن صرف)</h2>
-          </div>
-
-          {txError && <div className="alert alert-error">⚠️ {txError}</div>}
-          {txSuccess && <div className="alert alert-success">✔️ {txSuccess}</div>}
-
-          <form onSubmit={async (e) => {
-            e.preventDefault();
-            if (txSubmitting) return;
-            setTxError('');
-            setTxSuccess(null);
-            setTxSubmitting(true);
-
-            try {
-              // Build request body
-              let body = {
-                type: newTx.type,
-                notes: newTx.notes
-              };
-
-              if (newTx.type === 'deposit') {
-                const cashAmt = parseFloat(newTx.cashAmount) || 0;
-                const bankAmt = parseFloat(newTx.bankTransferAmount) || 0;
-
-                if (cashAmt <= 0 && bankAmt <= 0) {
-                  setTxError('يرجى إدخال مبلغ توريد نقدي أو تحويل بنكي');
-                  return;
-                }
-
-                body.cash_amount = cashAmt;
-                body.bank_transfer_amount = bankAmt;
-
-                if (cashAmt > 0) {
-                  body.denominations = denominations;
-                }
-
-                if (bankAmt > 0) {
-                  if (!newTx.bankId) {
-                    setTxError('يرجى اختيار الحساب البنكي للتوريد بالتحويل');
-                    return;
-                  }
-                  body.bank_id = newTx.bankId;
-                  body.receipt_image_bank = receiptImageBank;
-                }
-              } else {
-                const amountVal = parseFloat(newTx.amount) || 0;
-                if (amountVal <= 0) {
-                  setTxError('يرجى إدخال مبلغ الصرف المطلوب');
-                  return;
-                }
-                body.amount = amountVal;
-                body.withdrawal_sub_type = newTx.withdrawal_sub_type || 'loan';
-              }
-
-              const res = await fetch('/api/transactions', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(body)
-              });
-              const data = await res.json();
-              if (res.ok) {
-                setTxSuccess(data.message || 'تم تقديم طلبك بنجاح!');
-                setNewTx({ type: 'deposit', repId: '', bankId: '', amount: '', cashAmount: '', bankTransferAmount: '', notes: '', payment_method: 'cash', withdrawal_sub_type: '' });
-                setDenominations({ denom_200: 0, denom_100: 0, denom_50: 0, denom_20: 0, denom_10: 0, denom_5: 0, denom_1: 0 });
-                setReceiptImageBank(null);
-                loadRepLedger();
-                setTimeout(() => setActiveTab('rep-dashboard'), 1500);
-              } else {
-                setTxError(data.error || 'حدث خطأ أثناء حفظ المعاملة');
-              }
-            } catch (err) {
-              setTxError('تعذر الاتصال بالسيرفر');
-            } finally {
-              setTxSubmitting(false);
-            }
-          }}>
-            {/* Request Type */}
-            <div className="form-group" style={{ marginBottom: '1.5rem' }}>
-              <label>نوع الطلب <span style={{ color: 'var(--danger)' }}>*</span></label>
-              <div style={{ display: 'flex', gap: '1rem', marginTop: '0.4rem' }}>
-                <button
-                  type="button"
-                  onClick={() => setNewTx({ ...newTx, type: 'deposit', withdrawal_sub_type: '' })}
-                  style={{
-                    flex: 1, padding: '0.75rem', borderRadius: '10px', fontWeight: 'bold', border: '2px solid',
-                    borderColor: newTx.type === 'deposit' ? 'var(--success)' : 'transparent',
-                    background: newTx.type === 'deposit' ? 'rgba(16,185,129,0.15)' : 'rgba(255,255,255,0.05)',
-                    color: newTx.type === 'deposit' ? '#10b981' : 'var(--text-secondary)',
-                    transition: 'all 0.2s', cursor: 'pointer'
-                  }}
-                >
-                  📥 طلب توريد نقدية
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setNewTx({ ...newTx, type: 'withdrawal', withdrawal_sub_type: 'loan' })}
-                  style={{
-                    flex: 1, padding: '0.75rem', borderRadius: '10px', fontWeight: 'bold', border: '2px solid',
-                    borderColor: newTx.type === 'withdrawal' ? 'var(--danger)' : 'transparent',
-                    background: newTx.type === 'withdrawal' ? 'rgba(239,68,68,0.15)' : 'rgba(255,255,255,0.05)',
-                    color: newTx.type === 'withdrawal' ? '#ef4444' : 'var(--text-secondary)',
-                    transition: 'all 0.2s', cursor: 'pointer'
-                  }}
-                >
-                  📤 طلب إذن صرف نقدية
-                </button>
-              </div>
-            </div>
-
-            {/* Deposit-specific Fields */}
-            {newTx.type === 'deposit' && (
-              <>
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1.5rem', marginBottom: '1.5rem' }}>
-                  {/* Cash portion */}
-                  <div className="form-group">
-                    <label>💵 توريد نقدي بالخزينة (ج.م)</label>
-                    <input
-                      type="number"
-                      min="0"
-                      placeholder="0.00"
-                      value={newTx.cashAmount}
-                      onChange={(e) => setNewTx({ ...newTx, cashAmount: e.target.value })}
-                    />
-                  </div>
-
-                  {/* Bank transfer portion */}
-                  <div className="form-group">
-                    <label>🏦 تحويل بنكي مباشر (ج.م)</label>
-                    <input
-                      type="number"
-                      min="0"
-                      placeholder="0.00"
-                      value={newTx.bankTransferAmount}
-                      onChange={(e) => setNewTx({ ...newTx, bankTransferAmount: e.target.value })}
-                    />
-                  </div>
-                </div>
-
-                {/* Bank Account Selection - show if bankTransferAmount > 0 */}
-                {parseFloat(newTx.bankTransferAmount) > 0 && (
-                  <div className="form-group" style={{ marginBottom: '1.5rem' }}>
-                    <label>الحساب البنكي / المحفظة المستلمة <span style={{ color: 'var(--danger)' }}>*</span></label>
-                    <select
-                      value={newTx.bankId}
-                      onChange={(e) => setNewTx({ ...newTx, bankId: e.target.value })}
-                      required
-                    >
-                      <option value="">اختر الحساب البنكي / المحفظة...</option>
-                      {banks.map(b => (
-                        <option key={b.id} value={b.id}>{b.name} ({b.code}) — {b.account_number}</option>
-                      ))}
-                    </select>
-                  </div>
-                )}
-
-                {/* Receipt Image Upload - show if bankTransferAmount > 0 */}
-                {parseFloat(newTx.bankTransferAmount) > 0 && (
-                  <div className="form-group" style={{ marginBottom: '1.5rem' }}>
-                    <label>📎 صورة إيصال / فاتورة التحويل (اختياري)</label>
-                    <div style={{ marginTop: '0.4rem' }}>
-                      <input
-                        type="file"
-                        accept="image/*"
-                        id="rep-receipt-upload"
-                        style={{ display: 'none' }}
-                        onChange={async (e) => {
-                          const file = e.target.files[0];
-                          if (!file) return;
-                          try {
-                            const compressed = await compressImage(file);
-                            setReceiptImageBank(compressed);
-                          } catch (err) {
-                            console.error('Image compression failed, using fallback reader:', err);
-                            const reader = new FileReader();
-                            reader.onloadend = () => setReceiptImageBank(reader.result);
-                            reader.readAsDataURL(file);
-                          }
-                        }}
-                      />
-                      <label
-                        htmlFor="rep-receipt-upload"
-                        style={{
-                          display: 'inline-flex', alignItems: 'center', gap: '0.5rem',
-                          padding: '0.5rem 1rem', borderRadius: '8px', cursor: 'pointer',
-                          background: receiptImageBank ? 'rgba(16,185,129,0.1)' : 'rgba(255,255,255,0.05)',
-                          border: receiptImageBank ? '1px solid rgba(16,185,129,0.4)' : '1px dashed rgba(255,255,255,0.2)',
-                          color: receiptImageBank ? 'var(--success)' : 'var(--text-secondary)',
-                          fontSize: '0.9rem', transition: 'all 0.2s'
-                        }}
-                      >
-                        {receiptImageBank ? '✅ تم رفع الصورة' : '📷 اختر صورة الإيصال'}
-                      </label>
-                      {receiptImageBank && (
-                        <div style={{ marginTop: '0.75rem', display: 'flex', gap: '0.75rem', alignItems: 'flex-start' }}>
-                          <img
-                            src={receiptImageBank}
-                            alt="Receipt preview"
-                            style={{ maxWidth: '180px', maxHeight: '120px', borderRadius: '8px', border: '1px solid var(--border-color)', objectFit: 'cover' }}
-                          />
-                          <button
-                            type="button"
-                            className="btn btn-secondary"
-                            style={{ padding: '0.3rem 0.6rem', fontSize: '0.75rem', color: 'var(--danger)' }}
-                            onClick={() => { setReceiptImageBank(null); document.getElementById('rep-receipt-upload').value = ''; }}
+                      {/* Bank Account Selection - show if bankTransferAmount > 0 */}
+                      {(parseFloat(newTx.bankTransferAmount) > 0) && (
+                        <div className="form-group" style={{ marginBottom: '1rem' }}>
+                          <label>الحساب البنكي / المحفظة المستلمة <span style={{ color: 'var(--danger)' }}>*</span></label>
+                          <select
+                            value={newTx.bankId}
+                            onChange={(e) => setNewTx(prev => ({ ...prev, bankId: e.target.value }))}
+                            required
                           >
-                            ✕ إزالة الصورة
-                          </button>
+                            <option value="">اختر الحساب البنكي / المحفظة...</option>
+                            {banks.map(b => (
+                              <option key={b.id} value={b.id}>
+                                {b.name} ({b.code}) {Number(b.commission_percent) > 0 ? `— (عمولة ${b.commission_percent}%)` : ''}
+                              </option>
+                            ))}
+                          </select>
+
+                          {(() => {
+                            const selectedB = banks.find(b => String(b.id) === String(newTx.bankId));
+                            const commRate = Number(selectedB?.commission_percent) || 0;
+                            const bankAmtVal = parseFloat(newTx.bankTransferAmount) || 0;
+                            if (commRate > 0 && bankAmtVal > 0) {
+                              const commAmt = Math.round((bankAmtVal * (commRate / 100)) * 100) / 100;
+                              const netAmt = Math.round((bankAmtVal - commAmt) * 100) / 100;
+                              return (
+                                <div style={{
+                                  marginTop: '0.75rem',
+                                  padding: '0.85rem 1rem',
+                                  background: 'rgba(245, 158, 11, 0.1)',
+                                  border: '1px solid rgba(245, 158, 11, 0.3)',
+                                  borderRadius: '10px',
+                                  color: '#f59e0b',
+                                  fontSize: '0.88rem'
+                                }}>
+                                  <div style={{ fontWeight: 'bold', marginBottom: '0.35rem' }}>
+                                    ⚡ سياسة عمولة تحويل {selectedB.name} ({commRate}%):
+                                  </div>
+                                  <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.2rem', color: 'var(--text-secondary)' }}>
+                                    <span>المبلغ المورد (يُخصم من المندوب كلياً):</span>
+                                    <strong>{bankAmtVal.toLocaleString()} ج.م</strong>
+                                  </div>
+                                  <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.2rem', color: '#ef4444' }}>
+                                    <span>عمولة المحفظة الخصم التلقائي ({commRate}%):</span>
+                                    <strong>-{commAmt.toLocaleString()} ج.م</strong>
+                                  </div>
+                                  <div style={{ display: 'flex', justifyContent: 'space-between', paddingTop: '0.35rem', borderTop: '1px dashed rgba(245, 158, 11, 0.3)', color: '#10b981', fontWeight: 'bold' }}>
+                                    <span>الصافي النازل برصيد البنك:</span>
+                                    <span>{netAmt.toLocaleString()} ج.م</span>
+                                  </div>
+                                </div>
+                              );
+                            }
+                            return null;
+                          })()}
                         </div>
                       )}
-                    </div>
-                  </div>
-                )}
 
-                {/* Denominations Calculator - show if cashAmount > 0 */}
-                {parseFloat(newTx.cashAmount) > 0 && (
-                  <div className="denom-section" style={{ marginBottom: '1.5rem' }}>
-                    <div className="denom-section-title">
-                      <span>💵 فئات المبلغ النقدي المودع بالخزينة</span>
-                      <button
-                        type="button"
-                        className="btn btn-secondary"
-                        style={{ padding: '0.2rem 0.5rem', fontSize: '0.75rem' }}
-                        onClick={() => {
-                          const amt = parseFloat(newTx.cashAmount) || 0;
-                          let remaining = amt;
-                          const breakdown = { denom_200: 0, denom_100: 0, denom_50: 0, denom_20: 0, denom_10: 0, denom_5: 0, denom_1: 0 };
-                          breakdown.denom_200 = Math.floor(remaining / 200); remaining %= 200;
-                          breakdown.denom_100 = Math.floor(remaining / 100); remaining %= 100;
-                          breakdown.denom_50 = Math.floor(remaining / 50); remaining %= 50;
-                          breakdown.denom_20 = Math.floor(remaining / 20); remaining %= 20;
-                          breakdown.denom_10 = Math.floor(remaining / 10); remaining %= 10;
-                          breakdown.denom_5 = Math.floor(remaining / 5); remaining %= 5;
-                          breakdown.denom_1 = Math.floor(remaining);
-                          setDenominations(breakdown);
-                        }}
-                      >
-                        💡 ملء تلقائي للفئات
-                      </button>
-                    </div>
-                    <div className="denom-grid">
-                      {[200, 100, 50, 20, 10, 5, 1].map((denom) => (
-                        <div className="denom-input-group" key={denom}>
-                          <span className="denom-label">{denom} ج.م</span>
-                          <input
-                            type="number"
-                            min="0"
-                            placeholder="0"
-                            value={denominations[`denom_${denom}`] || ''}
-                            onChange={(e) => {
-                              const val = Math.max(0, parseInt(e.target.value) || 0);
-                              setDenominations(prev => ({ ...prev, [`denom_${denom}`]: val }));
-                            }}
-                          />
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                )}
-              </>
-            )}
-
-            {/* Withdrawal-specific Fields */}
-            {newTx.type === 'withdrawal' && (
-              <>
-                <div className="form-group" style={{ marginBottom: '1.5rem' }}>
-                  <label>بند الصرف (إذن صرف) <span style={{ color: 'var(--danger)' }}>*</span></label>
-                  <select
-                    value={newTx.withdrawal_sub_type || 'loan'}
-                    onChange={(e) => setNewTx({ ...newTx, withdrawal_sub_type: e.target.value })}
-                    required
-                  >
-                    <option value="loan">💵 طلب سلفة</option>
-                    <option value="car_gas">⛽ مصاريف سيارة (جاز)</option>
-                    <option value="car_oil">🛢️ مصاريف سيارة (زيت/صيانة)</option>
-                    <option value="car_other">🚗 مصاريف سيارة (مصاريف أخرى)</option>
-                  </select>
-                </div>
-
-                <div className="form-group" style={{ marginBottom: '1.5rem' }}>
-                  <label>قيمة مبلغ الصرف المطلوبة (ج.م) <span style={{ color: 'var(--danger)' }}>*</span></label>
-                  <input
-                    type="number"
-                    min="1"
-                    placeholder="أدخل مبلغ الصرف المطلوب"
-                    value={newTx.amount}
-                    onChange={(e) => setNewTx({ ...newTx, amount: e.target.value })}
-                    required
-                  />
-                </div>
-              </>
-            )}
-
-            {/* Common Notes */}
-            <div className="form-group" style={{ marginBottom: '2rem' }}>
-              <label>بيان الملاحظات / التفاصيل</label>
-              <textarea
-                rows="3"
-                placeholder="اكتب تفاصيل أو بيان إضافي عن العملية..."
-                value={newTx.notes}
-                onChange={(e) => setNewTx({ ...newTx, notes: e.target.value })}
-              ></textarea>
-            </div>
-
-            <button
-              type="submit"
-              className="btn btn-primary"
-              style={{ width: '100%', background: newTx.type === 'deposit' ? 'var(--success)' : 'var(--danger)', fontSize: '1.1rem', padding: '0.9rem' }}
-              disabled={txSubmitting}
-            >
-              {txSubmitting
-                ? '⏳ جاري التقديم...'
-                : newTx.type === 'deposit'
-                  ? '📥 تقديم طلب التوريد'
-                  : '📤 تقديم طلب إذن الصرف'}
-            </button>
-          </form>
-        </div>
-      )}
-
-      {/* AGENCIES TAB */}
-      {activeTab === 'agencies' && (
-        <div className="grid-2col" style={{ gridTemplateColumns: currentUser.role === 'manager' ? '2fr 1fr' : '1fr' }}>
-          {/* Agencies list */}
-          <div className="panel" style={{ width: '100%' }}>
-            <div className="panel-header">
-              <h2 className="panel-title">🏢 دليل التوكيلات والحسابات المشتركة</h2>
-            </div>
-
-            {selectedAgencyLedger ? (
-              /* INDIVIDUAL AGENCY LEDGER */
-              <div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.5rem', background: 'rgba(255,255,255,0.03)', padding: '1rem', borderRadius: '12px', border: '1px solid var(--border-color)' }}>
-                  <div>
-                    <h3 style={{ color: 'var(--primary)', fontWeight: 800 }}>{selectedAgencyLedger.agency.name}</h3>
-                    <p style={{ color: 'var(--text-secondary)', fontSize: '0.85rem' }}>كود التوكيل: {selectedAgencyLedger.agency.code} | تاريخ التأسيس: {new Date(selectedAgencyLedger.agency.created_at).toLocaleDateString('en-US')}</p>
-                  </div>
-                  <button className="btn btn-secondary" onClick={() => { setSelectedAgencyLedger(null); localStorage.removeItem('selectedAgencyLedgerId'); }}>العودة للقائمة ⬅</button>
-                </div>
-
-                <div className="metrics-grid" style={{ gridTemplateColumns: 'repeat(5, 1fr)', gap: '1rem', marginBottom: '1.5rem' }}>
-                  <div className="metric-card deposits" style={{ padding: '1rem', background: 'rgba(16,185,129,0.05)', border: '1px solid rgba(16,185,129,0.2)' }}>
-                    <span className="metric-title" style={{ fontSize: '0.8rem', color: '#34d399' }}>📥 توريدات الخزينة (نقدي)</span>
-                    <span className="metric-value currency" style={{ fontSize: '1.25rem', color: '#10b981' }}>{(selectedAgencyLedger.summary.cashDeposits ?? 0).toLocaleString()} ج.م</span>
-                  </div>
-                  <div className="metric-card withdrawals" style={{ padding: '1rem', background: 'rgba(244,63,94,0.05)', border: '1px solid rgba(244,63,94,0.2)' }}>
-                    <span className="metric-title" style={{ fontSize: '0.8rem', color: '#fca5a5' }}>📤 إجمالي الصرف (نقدي)</span>
-                    <span className="metric-value currency" style={{ fontSize: '1.25rem', color: '#f43f5e' }}>{(selectedAgencyLedger.summary.totalWithdrawals ?? 0).toLocaleString()} ج.م</span>
-                  </div>
-                  <div className="metric-card balance" style={{ padding: '1rem', background: 'rgba(16,185,129,0.15)', border: '1px solid rgba(16,185,129,0.35)' }}>
-                    <span className="metric-title" style={{ fontSize: '0.8rem', color: '#34d399', fontWeight: 'bold' }}>💵 رصيد خزينة التوكيل</span>
-                    <span className="metric-value currency" style={{ fontSize: '1.35rem', color: '#10b981', fontWeight: 800 }}>{(selectedAgencyLedger.summary.cashBalance ?? 0).toLocaleString()} ج.م</span>
-                  </div>
-                  <div className="metric-card deposits" style={{ padding: '1rem', background: 'rgba(124,58,237,0.05)', border: '1px solid rgba(124,58,237,0.2)' }}>
-                    <span className="metric-title" style={{ fontSize: '0.8rem', color: '#c4b5fd' }}>🏧 تحويلات كاش (بنك)</span>
-                    <span className="metric-value currency" style={{ fontSize: '1.25rem', color: '#a78bfa' }}>{(selectedAgencyLedger.summary.bankTransferDeposits ?? 0).toLocaleString()} ج.م</span>
-                  </div>
-                  <div className="metric-card balance" style={{ padding: '1rem', background: 'linear-gradient(135deg, rgba(16,185,129,0.1) 0%, rgba(124,58,237,0.1) 100%)', border: '1px solid rgba(255,255,255,0.15)' }}>
-                    <span className="metric-title" style={{ fontSize: '0.8rem', color: 'var(--text-primary)', fontWeight: 'bold' }}>📈 الرصيد الإجمالي للتوكيل</span>
-                    <span className="metric-value currency" style={{ fontSize: '1.35rem', color: 'var(--text-primary)', fontWeight: 900 }}>{(selectedAgencyLedger.summary.balance ?? 0).toLocaleString()} ج.م</span>
-                  </div>
-                </div>
-
-                <div className="table-container">
-                  {selectedAgencyLedger.transactions.length === 0 ? (
-                    <div className="no-data-msg">لم يتم تسجيل أي عمليات نقدية لمناديب هذا التوكيل بعد.</div>
-                  ) : (
-                    <table>
-                      <thead>
-                        <tr>
-                          <th>التاريخ والوقت</th>
-                          <th>اسم المندوب (كوده)</th>
-                          <th>العملية</th>
-                          <th>طريقة الدفع</th>
-                          <th>المبلغ</th>
-                          <th>ملاحظات</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {selectedAgencyLedger.transactions.map((tx) => (
-                          <tr key={tx.id}>
-                            <td>{new Date(tx.date).toLocaleString('en-US')}</td>
-                            <td>{tx.rep_name ? `${tx.rep_name} (${tx.rep_code})` : (tx.bank_name ? `إلى بنك: ${tx.bank_name}` : '—')}</td>
-                            <td>
-                              <span className={`badge badge-${tx.type}`}>
-                                {tx.type === 'deposit' ? '📥 توريد' : '📤 صرف'}
-                                {tx.withdrawal_sub_type === 'car' ? ' - سيارة' :
-                                  tx.withdrawal_sub_type === 'car_gas' ? ' - سيارة (جاز)' :
-                                    tx.withdrawal_sub_type === 'car_oil' ? ' - سيارة (زيت)' :
-                                      tx.withdrawal_sub_type === 'car_other' ? ' - سيارة (مصاريف أخرى)' :
-                                        tx.withdrawal_sub_type === 'salary' ? ' - راتب' :
-                                          tx.withdrawal_sub_type === 'commission' ? ' - عمولة' :
-                                            tx.withdrawal_sub_type === 'loan' ? ' - سلفة' :
-                                              tx.withdrawal_sub_type === 'direct_rent' ? ' - إيجار' :
-                                                tx.withdrawal_sub_type === 'direct_operational' ? ' - تشغيل' :
-                                                  tx.withdrawal_sub_type === 'direct_other' ? ' - عامة أخرى' :
-                                                    tx.withdrawal_sub_type === 'other' ? ' - صرف عام' : ''}
-                              </span>
-                            </td>
-                            <td>
-                              {tx.payment_method === 'bank_transfer' ? (
-                                <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem', padding: '0.2rem 0.6rem', borderRadius: '20px', fontSize: '0.78rem', fontWeight: 700, background: 'rgba(124,58,237,0.15)', color: '#a78bfa', border: '1px solid rgba(124,58,237,0.25)' }}>🏧 تحويل بنكي</span>
-                              ) : (
-                                <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem', padding: '0.2rem 0.6rem', borderRadius: '20px', fontSize: '0.78rem', fontWeight: 700, background: 'rgba(16,185,129,0.12)', color: '#10b981', border: '1px solid rgba(16,185,129,0.25)' }}>💵 نقدي</span>
-                              )}
-                            </td>
-                            <td>
-                              <span className={`amount-${tx.type}`}>
-                                {tx.type === 'withdrawal' ? '-' : ''}
-                                {Number(tx.amount).toLocaleString('en-US', { minimumFractionDigits: 2 })} ج.م
-                              </span>
-                            </td>
-                            <td>
-                              {tx.notes || '—'}
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  )}
-                </div>
-              </div>
-            ) : (
-              /* ALL AGENCIES TABLE */
-              <div className="table-container">
-                {agencies.length === 0 ? (
-                  <div className="no-data-msg">لا يوجد توكيلات مسجلة بالنظام حالياً.</div>
-                ) : (
-                  <table>
-                    <thead>
-                      <tr>
-                        <th>كود التوكيل</th>
-                        <th>اسم التوكيل</th>
-                        <th>عدد المناديب</th>
-                        <th style={{ backgroundColor: 'rgba(16, 185, 129, 0.05)' }}>💵 رصيد خزينة التوكيل (نقدي)</th>
-                        <th style={{ backgroundColor: 'rgba(124, 58, 237, 0.05)' }}>🏧 رصيد تحويلات الكاش</th>
-                        <th style={{ fontWeight: 'bold' }}>📈 الرصيد الإجمالي للتوكيل</th>
-                        <th>الإجراءات</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {agencies.map((agency) => (
-                        <tr key={agency.id}>
-                          <td><strong>{agency.code}</strong></td>
-                          <td>{agency.name}</td>
-                          <td>{agency.reps_count} مناديب</td>
-                          <td style={{ color: '#10b981', fontWeight: 700, backgroundColor: 'rgba(16, 185, 129, 0.02)' }}>
-                            {Number(agency.cash_balance ?? 0).toLocaleString('en-US', { minimumFractionDigits: 2 })} ج.م
-                          </td>
-                          <td style={{ color: '#a78bfa', fontWeight: 700, backgroundColor: 'rgba(124, 58, 237, 0.02)' }}>
-                            {Number(agency.bank_transfer_deposits ?? 0).toLocaleString('en-US', { minimumFractionDigits: 2 })} ج.م
-                          </td>
-                          <td>
-                            <span style={{ fontWeight: 800, color: Number(agency.balance ?? 0) >= 0 ? 'var(--success)' : 'var(--danger)' }}>
-                              {Number(agency.balance ?? 0).toLocaleString('en-US', { minimumFractionDigits: 2 })} ج.م
-                            </span>
-                          </td>
-                          <td>
-                            <div style={{ display: 'flex', gap: '0.5rem' }}>
-                              <button
-                                className="btn btn-secondary"
-                                style={{ padding: '0.4rem 0.8rem', fontSize: '0.8rem' }}
-                                onClick={() => handleViewAgencyLedger(agency.id)}
-                              >
-                                📂 كشف حساب
-                              </button>
-                              {currentUser.role === 'manager' && (
+                      {/* Receipt Image Upload - for bank transfer */}
+                      {(parseFloat(newTx.bankTransferAmount) > 0) && (
+                        <div className="form-group" style={{ marginBottom: '1.5rem' }}>
+                          <label>📎 صورة إيصال / فاتورة التحويل (اختياري)</label>
+                          <div style={{ marginTop: '0.4rem' }}>
+                            <input
+                              type="file"
+                              accept="image/*"
+                              id="receipt-upload"
+                              style={{ display: 'none' }}
+                              onChange={async (e) => {
+                                const file = e.target.files[0];
+                                if (!file) return;
+                                try {
+                                  const compressed = await compressImage(file);
+                                  setReceiptImageBank(compressed);
+                                } catch (err) {
+                                  console.error('Image compression failed, using fallback reader:', err);
+                                  const reader = new FileReader();
+                                  reader.onloadend = () => setReceiptImageBank(reader.result);
+                                  reader.readAsDataURL(file);
+                                }
+                              }}
+                            />
+                            <label
+                              htmlFor="receipt-upload"
+                              style={{
+                                display: 'inline-flex', alignItems: 'center', gap: '0.5rem',
+                                padding: '0.5rem 1rem', borderRadius: '8px', cursor: 'pointer',
+                                background: receiptImageBank ? 'rgba(16,185,129,0.1)' : 'rgba(255,255,255,0.05)',
+                                border: receiptImageBank ? '1px solid rgba(16,185,129,0.4)' : '1px dashed rgba(255,255,255,0.2)',
+                                color: receiptImageBank ? 'var(--success)' : 'var(--text-secondary)',
+                                fontSize: '0.9rem', transition: 'all 0.2s'
+                              }}
+                            >
+                              {receiptImageBank ? '✅ تم رفع الصورة' : '📷 اختر صورة الإيصال'}
+                            </label>
+                            {receiptImageBank && (
+                              <div style={{ marginTop: '0.75rem', display: 'flex', gap: '0.75rem', alignItems: 'flex-start' }}>
+                                <img
+                                  src={receiptImageBank}
+                                  alt="Receipt preview"
+                                  style={{ maxWidth: '180px', maxHeight: '120px', borderRadius: '8px', border: '1px solid var(--border-color)', objectFit: 'cover' }}
+                                />
                                 <button
-                                  className="btn btn-secondary btn-xs"
-                                  style={{ padding: '0.15rem 0.4rem', fontSize: '0.65rem', backgroundColor: 'var(--danger-bg)', color: 'var(--danger)', borderColor: 'rgba(244, 63, 94, 0.2)' }}
-                                  onClick={() => handleDeleteAgency(agency.id, agency.name)}
+                                  type="button"
+                                  className="btn btn-secondary"
+                                  style={{ padding: '0.3rem 0.6rem', fontSize: '0.75rem', color: 'var(--danger)' }}
+                                  onClick={() => { setReceiptImageBank(null); document.getElementById('receipt-upload').value = ''; }}
                                 >
-                                  🗑️ حذف
+                                  ✕ إزالة الصورة
                                 </button>
-                              )}
-                            </div>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                )}
-              </div>
-            )}
-          </div>
-
-          {/* Add Agency Panel */}
-          {currentUser.role === 'manager' && !selectedAgencyLedger && (
-            <div className="panel" style={{ width: '100%', marginTop: '1.5rem' }}>
-              <div className="panel-header">
-                <h2 className="panel-title">➕ إضافة توكيل جديد</h2>
-              </div>
-
-              {agencyError && <div className="alert alert-error">⚠️ {agencyError}</div>}
-              {agencySuccess && <div className="alert alert-success">✔️ {agencySuccess}</div>}
-
-              <form onSubmit={handleAddAgency} style={{ display: 'grid', gridTemplateColumns: '1fr 1fr auto', gap: '1rem', alignItems: 'end' }}>
-                <div className="form-group" style={{ marginBottom: 0 }}>
-                  <label>كود التوكيل <span style={{ color: 'var(--danger)' }}>*</span></label>
-                  <input
-                    type="text"
-                    value={newAgency.code}
-                    readOnly
-                    disabled
-                    style={{ background: 'rgba(255,255,255,0.05)', cursor: 'not-allowed' }}
-                  />
-                </div>
-                <div className="form-group" style={{ marginBottom: 0 }}>
-                  <label>اسم التوكيل بالكامل <span style={{ color: 'var(--danger)' }}>*</span></label>
-                  <input
-                    type="text"
-                    placeholder="مثال: توكيل الجيزة والفيوم"
-                    value={newAgency.name}
-                    onChange={(e) => setNewAgency({ ...newAgency, name: e.target.value })}
-                    required
-                  />
-                </div>
-                <button type="submit" className="btn btn-primary" style={{ height: '42px', padding: '0 2rem' }}>حفظ التوكيل الجديد</button>
-              </form>
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* COMPANIES TAB */}
-      {activeTab === 'companies' && (currentUser.role === 'manager' || currentUser.role === 'accountant') && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '2rem', width: '100%' }}>
-
-          {companyError && <div className="alert alert-error">⚠️ {companyError}</div>}
-          {companySuccess && <div className="alert alert-success">✔️ {companySuccess}</div>}
-
-          {selectedCompanyForLedger && companyLedgerData ? (
-            /* INDIVIDUAL COMPANY LEDGER VIEW */
-            <div className="panel">
-              <div className="panel-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <h2 className="panel-title">🏢 كشف حساب الشركة: {selectedCompanyForLedger.name}</h2>
-                <button className="btn btn-secondary" onClick={() => { setSelectedCompanyForLedger(null); setCompanyLedgerData(null); localStorage.removeItem('selectedCompanyForLedger'); }}>العودة للقائمة ⬅</button>
-              </div>
-
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.5rem', background: 'rgba(255,255,255,0.03)', padding: '1rem', borderRadius: '12px', border: '1px solid var(--border-color)' }}>
-                <div>
-                  <h3 style={{ color: 'var(--primary)', fontWeight: 800 }}>{selectedCompanyForLedger.name}</h3>
-                  <p style={{ color: 'var(--text-secondary)', fontSize: '0.85rem' }}>
-                    كود الشركة: {selectedCompanyForLedger.code}
-                    {selectedCompanyForLedger.bank_account_number && ` | رقم حساب الشركة: ${selectedCompanyForLedger.bank_account_number}`}
-                    {selectedCompanyForLedger.bank_name && ` | بنك الشركة المستلم: ${selectedCompanyForLedger.bank_name}`}
-                  </p>
-                </div>
-                <div style={{ padding: '0.75rem 1.25rem', background: 'rgba(6, 182, 212, 0.05)', border: '1px solid rgba(6, 182, 212, 0.2)', borderRadius: '10px', textAlign: 'center' }}>
-                  <span style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', display: 'block', marginBottom: '0.25rem' }}>إجمالي المبالغ المحولة</span>
-                  <strong style={{ fontSize: '1.3rem', color: '#22d3ee' }}>{Number(companyLedgerData.summary.totalTransfers).toLocaleString()} ج.م</strong>
-                </div>
-              </div>
-
-              <div className="table-container">
-                {companyLedgerData.transactions.length === 0 ? (
-                  <div className="no-data-msg">لم يتم تسجيل أي حوالات صادرة لهذه الشركة بعد.</div>
-                ) : (
-                  <table className="data-table">
-                    <thead>
-                      <tr>
-                        <th>رقم الحركة</th>
-                        <th>التاريخ</th>
-                        <th>البنك المورَّد منه</th>
-                        <th>المبلغ</th>
-                        <th>الملاحظات</th>
-                        <th>بواسطة</th>
-                        <th>الحالة</th>
-                        <th>الطباعة</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {companyLedgerData.transactions.map((tx) => (
-                        <tr key={tx.id}>
-                          <td>#{String(tx.id).padStart(6, '0')}</td>
-                          <td>{new Date(tx.date).toLocaleDateString('en-US')}</td>
-                          <td>
-                            {tx.bank_name} <span style={{ color: 'var(--text-muted)', fontSize: '0.8rem' }}>({tx.bank_code})</span>
-                          </td>
-                          <td style={{ fontWeight: 'bold', color: 'var(--text-primary)' }}>{Number(tx.amount).toLocaleString()} ج.م</td>
-                          <td>{tx.notes || '—'}</td>
-                          <td>
-                            <span style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>{tx.creator_name || 'System'}</span>
-                          </td>
-                          <td>
-                            <span className="badge badge-deposit">مكتمل</span>
-                          </td>
-                          <td>
-                            <button className="action-icon-btn" title="طباعة الإيصال" onClick={() => handlePrintReceipt(tx)}>
-                              🖨️
-                            </button>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                )}
-              </div>
-            </div>
-          ) : (
-            /* COMPANIES DIRECTORY & ADD FORM */
-            <div className="grid-2col">
-              {/* Companies list */}
-              <div className="panel">
-                <div className="panel-header">
-                  <h2 className="panel-title">🏢 دليل الشركات والموردين</h2>
-                </div>
-
-                {companies.length === 0 ? (
-                  <div className="no-data-msg">لا يوجد أي شركات مسجلة في النظام حالياً. يمكنك إضافة شركة من النموذج الجانبي.</div>
-                ) : (
-                  <div className="table-container">
-                    <table className="data-table">
-                      <thead>
-                        <tr>
-                          <th>الكود</th>
-                          <th>اسم الشركة</th>
-                          <th>الحساب البنكي للشركة</th>
-                          <th>إجمالي المحولات</th>
-                          <th>الإجراءات</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {companies.map(company => (
-                          <tr key={company.id}>
-                            <td style={{ fontWeight: 'bold', color: 'var(--primary)' }}>{company.code}</td>
-                            <td>{company.name}</td>
-                            <td>
-                              {company.bank_account_number ? (
-                                <div>
-                                  <div>{company.bank_account_number}</div>
-                                  <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>{company.bank_name}</span>
-                                </div>
-                              ) : (
-                                <span style={{ color: 'var(--text-muted)', fontSize: '0.85rem' }}>—</span>
-                              )}
-                            </td>
-                            <td style={{ fontWeight: 'bold', color: '#22d3ee' }}>{Number(company.total_transfers).toLocaleString()} ج.م</td>
-                            <td>
-                              <div style={{ display: 'flex', gap: '0.5rem' }}>
-                                <button className="btn btn-secondary" style={{ padding: '0.3rem 0.6rem', fontSize: '0.8rem' }} onClick={() => loadCompanyLedger(company)}>
-                                  📃 كشف حساب
-                                </button>
-                                {currentUser.role === 'manager' && (
-                                  <button className="btn btn-secondary" style={{ padding: '0.3rem 0.6rem', fontSize: '0.8rem', color: 'var(--danger)' }} onClick={() => handleDeleteCompany(company.id)}>
-                                    🗑️ حذف
-                                  </button>
-                                )}
                               </div>
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
-              </div>
+                            )}
+                          </div>
+                        </div>
+                      )}
 
-              {/* Add company form */}
-              <div className="panel">
-                <div className="panel-header">
-                  <h2 className="panel-title">➕ إضافة شركة جديدة</h2>
-                </div>
-                <form onSubmit={handleCreateCompany}>
-                  <div className="form-group" style={{ marginBottom: '1.25rem' }}>
-                    <label>كود الشركة (سيتم توليده تلقائياً إذا ترك فارغاً)</label>
-                    <input
-                      type="text"
-                      placeholder="مثال: COCA, PEPSI (أو اتركه فارغاً للتوليد التلقائي)..."
-                      value={newCompany.code}
-                      onChange={(e) => setNewCompany({ ...newCompany, code: e.target.value.toUpperCase() })}
-                      style={{ marginTop: '0.25rem' }}
-                    />
-                  </div>
+                      {/* Display Total Deposit Amount */}
+                      {((parseFloat(newTx.cashAmount) || 0) + (parseFloat(newTx.bankTransferAmount) || 0)) > 0 && (
+                        <div style={{ padding: '0.75rem 1rem', background: 'rgba(16, 185, 129, 0.05)', border: '1px solid rgba(16, 185, 129, 0.2)', borderRadius: '8px', marginBottom: '1.5rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                          <span style={{ color: 'var(--text-secondary)', fontSize: '0.9rem' }}>إجمالي مبلغ التوريد:</span>
+                          <strong style={{ color: 'var(--success)', fontSize: '1.1rem' }}>
+                            {((parseFloat(newTx.cashAmount) || 0) + (parseFloat(newTx.bankTransferAmount) || 0)).toLocaleString()} ج.م
+                          </strong>
+                        </div>
+                      )}
+                    </>
+                  ) : newTx.type === 'withdrawal' ? (
+                    /* WITHDRAWAL SINGLE AMOUNT FIELD */
+                    <>
+                      {/* Payment Method Switcher (Only shown if NOT depositing to bank) */}
+                      {txSourceType !== 'bank' ? (
+                        <div className="form-group" style={{ marginBottom: '1.5rem' }}>
+                          <label>طريقة / وسيلة الصرف <span style={{ color: 'var(--danger)' }}>*</span></label>
+                          <div style={{ display: 'flex', gap: '1rem', marginTop: '0.5rem' }}>
+                            <button
+                              type="button"
+                              className={`btn ${newTx.payment_method !== 'bank_transfer' ? 'btn-primary' : 'btn-secondary'}`}
+                              style={{ flex: 1, background: newTx.payment_method !== 'bank_transfer' ? 'var(--success)' : '' }}
+                              onClick={() => setNewTx(prev => ({ ...prev, payment_method: 'cash', bankId: '' }))}
+                            >
+                              💵 نقدي (من الخزنة العامة)
+                            </button>
+                            <button
+                              type="button"
+                              className={`btn ${newTx.payment_method === 'bank_transfer' ? 'btn-primary' : 'btn-secondary'}`}
+                              style={{ flex: 1, background: newTx.payment_method === 'bank_transfer' ? '#7c3aed' : '' }}
+                              onClick={() => setNewTx(prev => ({ ...prev, payment_method: 'bank_transfer' }))}
+                            >
+                              🏦 تحويل بنكي (من الحساب البنكي)
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        <div style={{ marginBottom: '1.5rem', padding: '0.85rem 1rem', background: 'rgba(6, 182, 212, 0.08)', borderRadius: '8px', border: '1px solid rgba(6, 182, 212, 0.3)', color: '#22d3ee', fontSize: '0.9rem' }}>
+                          ℹ️ سيتم خروج المبلغ نقداً من <strong>{newTx.agencyId ? (agencies.find(a => String(a.id) === String(newTx.agencyId))?.name || 'التوكيل المختار') : 'الخزينة العامة'}</strong> وإيداعه مباشرة في <strong>الحساب البنكي المختار</strong>.
+                        </div>
+                      )}
 
-                  <div className="form-group" style={{ marginBottom: '1.25rem' }}>
-                    <label>اسم الشركة التجاري <span style={{ color: 'var(--danger)' }}>*</span></label>
-                    <input
-                      type="text"
-                      placeholder="مثال: شركة الأهرم للمشروبات..."
-                      value={newCompany.name}
-                      onChange={(e) => setNewCompany({ ...newCompany, name: e.target.value })}
-                      required
-                      style={{ marginTop: '0.25rem' }}
-                    />
-                  </div>
-
-                  <div className="form-group" style={{ marginBottom: '1.25rem' }}>
-                    <label>رقم الحساب البنكي للشركة (اختياري)</label>
-                    <input
-                      type="text"
-                      placeholder="أدخل رقم الحساب البنكي للشركة المستلمة..."
-                      value={newCompany.bank_account_number}
-                      onChange={(e) => setNewCompany({ ...newCompany, bank_account_number: e.target.value })}
-                      style={{ marginTop: '0.25rem' }}
-                    />
-                  </div>
-
-                  <div className="form-group" style={{ marginBottom: '1.5rem' }}>
-                    <label>اسم بنك الشركة المستلم (اختياري)</label>
-                    <input
-                      type="text"
-                      placeholder="مثال: البنك الأهلي المصري..."
-                      value={newCompany.bank_name}
-                      onChange={(e) => setNewCompany({ ...newCompany, bank_name: e.target.value })}
-                      style={{ marginTop: '0.25rem' }}
-                    />
-                  </div>
-
-                  <button type="submit" className="btn btn-primary" style={{ width: '100%', padding: '0.75rem', fontWeight: 'bold' }}>
-                    💾 حفظ الشركة
-                  </button>
-                </form>
-              </div>
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* BANKS TAB */}
-      {activeTab === 'banks' && (currentUser.role === 'manager' || currentUser.role === 'accountant') && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '2rem', width: '100%' }}>
-
-
-          <div className={currentUser.role === 'manager' ? "grid-2col" : ""} style={{ display: currentUser.role !== 'manager' ? 'block' : undefined }}>
-            {/* Banks list */}
-            <div className="panel">
-              <div className="panel-header">
-                <h2 className="panel-title">🏦 دليل الحسابات البنكية</h2>
-              </div>
-
-              {selectedBankLedger ? (
-                /* INDIVIDUAL BANK LEDGER */
-                <div>
-                  {/* Bank Header Info Banner */}
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.5rem', background: 'rgba(255,255,255,0.03)', padding: '1.2rem', borderRadius: '16px', border: '1px solid var(--border-color)', flexWrap: 'wrap', gap: '1rem' }}>
-                    <div>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', marginBottom: '0.3rem' }}>
-                        <span style={{ fontSize: '1.6rem' }}>🏦</span>
-                        <h3 style={{ color: 'var(--primary)', fontWeight: 800, margin: 0, fontSize: '1.3rem' }}>
-                          {selectedBankLedger.bank.name}
-                        </h3>
-                        {currentUser.role === 'manager' && (
-                          <button
-                            className="btn btn-secondary btn-xs"
-                            style={{ padding: '0.2rem 0.5rem', fontSize: '0.7rem', backgroundColor: 'var(--danger-bg)', color: 'var(--danger)', borderColor: 'rgba(244, 63, 94, 0.2)' }}
-                            onClick={() => handleDeleteBank(selectedBankLedger.bank.id, selectedBankLedger.bank.name)}
+                      {/* Agency Source Selection for Withdrawal / Bank Deposit */}
+                      {(txSourceType === 'bank' || txSourceType === 'direct') && (
+                        <div className="form-group" style={{ marginBottom: '1.5rem' }}>
+                          <label>مصدر النقدية (الخزينة العامة أو التوكيل) <span style={{ color: 'var(--danger)' }}>*</span></label>
+                          <select
+                            value={newTx.agencyId || ''}
+                            onChange={(e) => setNewTx(prev => ({ ...prev, agencyId: e.target.value }))}
                           >
-                            🗑️ حذف الحساب
-                          </button>
+                            <option value="">🏛️ الخزينة العامة (الشركة)</option>
+                            {agencies.map(a => (
+                              <option key={a.id} value={a.id}>
+                                🏢 {a.name} ({a.code}) — رصيد النقدية: {Number(a.cash_balance || 0).toLocaleString()} ج.م
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      )}
+
+                      {/* Display Selected Source Balance Notice */}
+                      {(txSourceType === 'bank' || txSourceType === 'direct') && (
+                        <div style={{ marginBottom: '1.5rem', padding: '0.85rem 1rem', background: 'rgba(14, 165, 233, 0.08)', borderRadius: '8px', border: '1px solid rgba(14, 165, 233, 0.3)', color: '#38bdf8', fontSize: '0.9rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                          <span>
+                            ℹ️ مصدر النقدية المحدد: <strong>{newTx.agencyId ? (agencies.find(a => String(a.id) === String(newTx.agencyId))?.name || 'توكيل') : 'الخزينة العامة'}</strong>
+                          </span>
+                          <strong style={{ fontSize: '1rem', color: '#fff' }}>
+                            الرصيد المتاح: {
+                              newTx.agencyId
+                                ? Number(agencies.find(a => String(a.id) === String(newTx.agencyId))?.cash_balance || 0).toLocaleString()
+                                : Number(dashboardData.summary.safeBalance || 0).toLocaleString()
+                            } ج.م
+                          </strong>
+                        </div>
+                      )}
+
+                      {/* Withdrawal Form Layout - Side by Side Grid */}
+                      {txSourceType === 'bank' && (
+                        <div className="form-group" style={{ marginBottom: '1.5rem' }}>
+                          <label>الحساب البنكي المودَع فيه (إيداع نقدية الخزينة/التوكيل) <span style={{ color: 'var(--danger)' }}>*</span></label>
+                          <select
+                            value={newTx.bankId || ''}
+                            onChange={(e) => setNewTx(prev => ({ ...prev, bankId: e.target.value }))}
+                            required
+                          >
+                            <option value="">اختر الحساب البنكي...</option>
+                            {banks.map(b => (
+                              <option key={b.id} value={b.id}>{b.name} ({b.code}) — {b.account_number}</option>
+                            ))}
+                          </select>
+                        </div>
+                      )}
+
+                      <div style={{ display: 'grid', gridTemplateColumns: (newTx.payment_method === 'bank_transfer' && txSourceType !== 'bank') ? '1fr 1fr' : '1fr', gap: '1rem', marginBottom: '1.5rem' }}>
+                        {newTx.payment_method === 'bank_transfer' && txSourceType !== 'bank' && (
+                          <div className="form-group">
+                            <label>البنك المصدر للصرف <span style={{ color: 'var(--danger)' }}>*</span></label>
+                            <select
+                              value={newTx.bankId || ''}
+                              onChange={(e) => setNewTx(prev => ({ ...prev, bankId: e.target.value }))}
+                              required
+                            >
+                              <option value="">اختر الحساب البنكي...</option>
+                              {banks.map(b => (
+                                <option key={b.id} value={b.id}>{b.name} ({b.code}) — {b.account_number}</option>
+                              ))}
+                            </select>
+                          </div>
+                        )}
+
+                        {txSourceType !== 'bank' && (
+                          <div className="form-group">
+                            <label>نوع الصرف <span style={{ color: 'var(--danger)' }}>*</span></label>
+                            <select
+                              value={newTx.withdrawal_sub_type && newTx.withdrawal_sub_type.startsWith('car') ? 'car' : (newTx.withdrawal_sub_type || '')}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                if (val === 'car') {
+                                  setNewTx(prev => ({ ...prev, withdrawal_sub_type: 'car_gas' }));
+                                } else {
+                                  setNewTx(prev => ({ ...prev, withdrawal_sub_type: val }));
+                                }
+                              }}
+                              required
+                            >
+                              <option value="">اختر نوع الصرف...</option>
+                              {getWithdrawalSubTypes().map(opt => (
+                                <option key={opt.value} value={opt.value}>{opt.label}</option>
+                              ))}
+                            </select>
+                          </div>
                         )}
                       </div>
-                      <p style={{ color: 'var(--text-secondary)', fontSize: '0.85rem', margin: 0 }}>
-                        <strong>كود البنك:</strong> {selectedBankLedger.bank.code} | <strong>رقم الحساب:</strong> <code>{selectedBankLedger.bank.account_number}</code>
-                        {selectedBankLedger.bank.account_name && <span> | <strong>اسم الحساب:</strong> {selectedBankLedger.bank.account_name}</span>}
-                        {selectedBankLedger.bank.branch && <span> | <strong>الفرع:</strong> {selectedBankLedger.bank.branch}</span>}
-                      </p>
+
+                      {newTx.withdrawal_sub_type && newTx.withdrawal_sub_type.startsWith('car') && (
+                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem', marginBottom: '1.5rem', paddingRight: '0.75rem', borderRight: '3px solid var(--primary)' }}>
+                          <div className="form-group">
+                            <label>السيارة <span style={{ color: 'var(--danger)' }}>*</span></label>
+                            <select
+                              value={newTx.carId || ''}
+                              onChange={(e) => setNewTx(prev => ({ ...prev, carId: e.target.value }))}
+                              required
+                            >
+                              <option value="">اختر السيارة...</option>
+                              {carsList.map(c => (
+                                <option key={c.id} value={c.id}>
+                                  {c.plate_letters && c.plate_numbers ? `${c.plate_letters} - ${c.plate_numbers}` : c.plate_number}
+                                  {c.driver_name ? ` — 👤 ${c.driver_name}` : ''}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                          <div className="form-group">
+                            <label>بند مصروفات السيارة <span style={{ color: 'var(--danger)' }}>*</span></label>
+                            <select
+                              value={newTx.withdrawal_sub_type}
+                              onChange={(e) => setNewTx(prev => ({ ...prev, withdrawal_sub_type: e.target.value }))}
+                              required
+                            >
+                              <option value="car_gas">⛽ جاز</option>
+                              <option value="car_oil">🛢️ زيت</option>
+                              <option value="car_other">🔧 مصاريف أخرى</option>
+                            </select>
+                          </div>
+                        </div>
+                      )}
+
+                      <div style={{ display: 'grid', gridTemplateColumns: newTx.payment_method === 'bank_transfer' ? '1fr 1fr' : '1fr', gap: '1rem', marginBottom: '1.5rem' }}>
+                        <div className="form-group">
+                          <label>قيمة المبلغ المطلوب صرفه <span style={{ color: 'var(--danger)' }}>*</span></label>
+                          <div style={{ position: 'relative', marginTop: '0.25rem' }}>
+                            <input
+                              type="number"
+                              step="0.01"
+                              min="0.01"
+                              placeholder="0.00"
+                              value={newTx.amount}
+                              onChange={(e) => setNewTx(prev => ({ ...prev, amount: e.target.value }))}
+                              required
+                              style={{ width: '100%', paddingLeft: '3.5rem' }}
+                            />
+                            <span style={{ position: 'absolute', left: '1.2rem', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)', fontWeight: 'bold' }}>ج.م</span>
+                          </div>
+                        </div>
+
+                        {newTx.payment_method === 'bank_transfer' && (
+                          <div className="form-group">
+                            <label>التوكيل (اختياري)</label>
+                            <select
+                              value={newTx.agencyId || ''}
+                              onChange={(e) => setNewTx(prev => ({ ...prev, agencyId: e.target.value }))}
+                            >
+                              <option value="">🏛️ الخزنة العامة (عام للشركة)</option>
+                              {agencies.map(a => (
+                                <option key={a.id} value={a.id}>{a.name} ({a.code})</option>
+                              ))}
+                            </select>
+                          </div>
+                        )}
+                      </div>
+                    </>
+                  ) : newTx.type === 'company_transfer' ? (
+                    <>
+                      {txSourceType === 'bank' && (
+                        <div className="form-group" style={{ marginBottom: '1.5rem' }}>
+                          <label>الحساب البنكي المصدر للتحويل <span style={{ color: 'var(--danger)' }}>*</span></label>
+                          <select
+                            value={newTx.bankId || ''}
+                            onChange={(e) => setNewTx(prev => ({ ...prev, bankId: e.target.value }))}
+                            required
+                          >
+                            <option value="">اختر الحساب البنكي...</option>
+                            {banks.map(b => (
+                              <option key={b.id} value={b.id}>{b.name} ({b.code}) — {b.account_number}</option>
+                            ))}
+                          </select>
+                        </div>
+                      )}
+
+                      <div className="form-group" style={{ marginBottom: '1.5rem' }}>
+                        <label>الشركة أو المورد المستلم <span style={{ color: 'var(--danger)' }}>*</span></label>
+                        <select
+                          value={newTx.companyId || ''}
+                          onChange={(e) => setNewTx(prev => ({ ...prev, companyId: e.target.value }))}
+                          required
+                        >
+                          <option value="">اختر الشركة...</option>
+                          {companies.map(c => (
+                            <option key={c.id} value={c.id}>{c.name} ({c.code})</option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div className="form-group" style={{ marginBottom: '1.5rem' }}>
+                        <label>قيمة المبلغ المراد تحويله <span style={{ color: 'var(--danger)' }}>*</span></label>
+                        <div style={{ position: 'relative', marginTop: '0.25rem' }}>
+                          <input
+                            type="number"
+                            step="0.01"
+                            min="0.01"
+                            placeholder="0.00"
+                            value={newTx.amount}
+                            onChange={(e) => setNewTx(prev => ({ ...prev, amount: e.target.value }))}
+                            required
+                            style={{ width: '100%', paddingLeft: '3.5rem' }}
+                          />
+                          <span style={{ position: 'absolute', left: '1.2rem', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)', fontWeight: 'bold' }}>ج.م</span>
+                        </div>
+                      </div>
+                    </>
+                  ) : null}
+
+                  {/* Exchange Representative and Denomination Fields */}
+                  {newTx.type === 'exchange' && (
+                    <>
+                      <div className="form-group" style={{ marginBottom: '1.5rem', position: 'relative' }}>
+                        <label>المندوب طالب الفك (اختياري)</label>
+                        <input
+                          type="text"
+                          placeholder="ابحث باسم المندوب أو كوده (اتركه فارغاً لخزينة مباشرة)..."
+                          value={searchRepQuery}
+                          onChange={(e) => {
+                            setSearchRepQuery(e.target.value);
+                            setShowRepSuggestions(true);
+                            if (!e.target.value) {
+                              setNewTx(prev => ({ ...prev, repId: '' }));
+                            }
+                          }}
+                          onFocus={() => setShowRepSuggestions(true)}
+                        />
+                        {showRepSuggestions && searchRepQuery && (
+                          <div className="suggestions-box">
+                            {reps
+                              .filter(r =>
+                                r.name.toLowerCase().includes(searchRepQuery.toLowerCase()) ||
+                                r.code.toLowerCase().includes(searchRepQuery.toLowerCase())
+                              )
+                              .map(rep => (
+                                <div
+                                  key={rep.id}
+                                  className="suggestion-item"
+                                  onClick={() => {
+                                    setNewTx(prev => ({ ...prev, repId: rep.id }));
+                                    setSearchRepQuery(`${rep.name} (${rep.code})`);
+                                    setShowRepSuggestions(false);
+                                  }}
+                                >
+                                  <strong>{rep.code}</strong> — {rep.name}
+                                </div>
+                              ))}
+                            {reps.filter(r =>
+                              r.name.toLowerCase().includes(searchRepQuery.toLowerCase()) ||
+                              r.code.toLowerCase().includes(searchRepQuery.toLowerCase())
+                            ).length === 0 && (
+                                <div style={{ padding: '0.75rem 1rem', color: 'var(--text-muted)' }}>لا توجد نتائج مطابقة</div>
+                              )}
+                          </div>
+                        )}
+                        {newTx.repId && (
+                          <div style={{ marginTop: '0.5rem', fontSize: '0.85rem', color: 'var(--primary)', fontWeight: 'bold' }}>
+                            ✓ تم اختيار المندوب: {selectedRepName}
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="denom-section" style={{ background: 'rgba(255, 255, 255, 0.01)', border: '1px solid var(--border-color)', borderRadius: '12px', padding: '1.25rem', marginBottom: '1.5rem' }}>
+                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1.5rem' }}>
+                          {/* Incoming Column */}
+                          <div>
+                            <h4 style={{ fontSize: '0.9rem', color: 'var(--success)', marginBottom: '1rem', display: 'flex', alignItems: 'center', gap: '0.4rem', fontWeight: 800 }}>
+                              <span>📥 فئات مستلمة (واردة)</span>
+                            </h4>
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+                              {[200, 100, 50, 20, 10, 5, 1].map((denom) => (
+                                <div className="denom-input-group" key={`inc-${denom}`} style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', padding: '0.2rem 0.5rem' }}>
+                                  <span style={{ fontSize: '0.8rem', fontWeight: 'bold' }}>{denom} ج.م</span>
+                                  <input
+                                    type="number"
+                                    min="0"
+                                    placeholder="0"
+                                    value={incomingDenominations[`denom_${denom}`] || ''}
+                                    onChange={(e) => {
+                                      const val = Math.max(0, parseInt(e.target.value) || 0);
+                                      setIncomingDenominations(prev => ({ ...prev, [`denom_${denom}`]: val }));
+                                    }}
+                                    style={{ width: '60px', border: 'none', background: 'transparent', textAlign: 'center', padding: '0.2rem', fontWeight: 'bold', color: '#fff' }}
+                                  />
+                                </div>
+                              ))}
+                            </div>
+                            {/* Incoming Total */}
+                            {(() => {
+                              const total = [200, 100, 50, 20, 10, 5, 1].reduce((sum, d) => sum + (Number(incomingDenominations[`denom_${d}`] || 0) * d), 0);
+                              return (
+                                <div style={{ marginTop: '1rem', textAlign: 'center', fontWeight: 'bold', color: 'var(--success)', fontSize: '0.95rem' }}>
+                                  المجموع: {total.toLocaleString()} ج.م
+                                </div>
+                              );
+                            })()}
+                          </div>
+
+                          {/* Outgoing Column */}
+                          <div>
+                            <h4 style={{ fontSize: '0.9rem', color: 'var(--danger)', marginBottom: '1rem', display: 'flex', alignItems: 'center', gap: '0.4rem', fontWeight: 800 }}>
+                              <span>📤 فئات مسلمة (صادرة)</span>
+                            </h4>
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+                              {[200, 100, 50, 20, 10, 5, 1].map((denom) => (
+                                <div className="denom-input-group" key={`out-${denom}`} style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', padding: '0.2rem 0.5rem' }}>
+                                  <span style={{ fontSize: '0.8rem', fontWeight: 'bold' }}>{denom} ج.م</span>
+                                  <input
+                                    type="number"
+                                    min="0"
+                                    placeholder="0"
+                                    value={outgoingDenominations[`denom_${denom}`] || ''}
+                                    onChange={(e) => {
+                                      const val = Math.max(0, parseInt(e.target.value) || 0);
+                                      setOutgoingDenominations(prev => ({ ...prev, [`denom_${denom}`]: val }));
+                                    }}
+                                    style={{ width: '60px', border: 'none', background: 'transparent', textAlign: 'center', padding: '0.2rem', fontWeight: 'bold', color: '#fff' }}
+                                  />
+                                </div>
+                              ))}
+                            </div>
+                            {/* Outgoing Total */}
+                            {(() => {
+                              const total = [200, 100, 50, 20, 10, 5, 1].reduce((sum, d) => sum + (Number(outgoingDenominations[`denom_${d}`] || 0) * d), 0);
+                              return (
+                                <div style={{ marginTop: '1rem', textAlign: 'center', fontWeight: 'bold', color: 'var(--danger)', fontSize: '0.95rem' }}>
+                                  المجموع: {total.toLocaleString()} ج.م
+                                </div>
+                              );
+                            })()}
+                          </div>
+                        </div>
+
+                        {/* Summary & Match Validation */}
+                        {(() => {
+                          const incTotal = [200, 100, 50, 20, 10, 5, 1].reduce((sum, d) => sum + (Number(incomingDenominations[`denom_${d}`] || 0) * d), 0);
+                          const outTotal = [200, 100, 50, 20, 10, 5, 1].reduce((sum, d) => sum + (Number(outgoingDenominations[`denom_${d}`] || 0) * d), 0);
+                          const diff = incTotal - outTotal;
+                          const isMatch = incTotal > 0 && Math.abs(diff) < 0.01;
+
+                          return (
+                            <div style={{ marginTop: '1.5rem', paddingTop: '1rem', borderTop: '1px dashed var(--border-color)', display: 'flex', justifyContent: 'center' }}>
+                              {incTotal === 0 && outTotal === 0 ? (
+                                <span style={{ color: 'var(--text-muted)', fontSize: '0.85rem' }}>قم بإدخال الفئات للتبديل والتسوية</span>
+                              ) : isMatch ? (
+                                <span style={{ color: 'var(--success)', fontWeight: 'bold', fontSize: '1rem' }}>
+                                  ✓ متطابق ({incTotal.toLocaleString()} ج.م)
+                                </span>
+                              ) : (
+                                <span style={{ color: 'var(--danger)', fontWeight: 'bold', fontSize: '0.9rem' }}>
+                                  ⚠️ غير متطابق! الفارق: {diff.toLocaleString()} ج.م
+                                </span>
+                              )}
+                            </div>
+                          );
+                        })()}
+                      </div>
+                    </>
+                  )}
+
+                  {/* Cash Denominations Calculator - FOR DEPOSITS WITH CASH ONLY */}
+                  {newTx.type !== 'exchange' && newTx.type === 'deposit' && (txSourceType === 'bank' ? (parseFloat(newTx.amount) || 0) > 0 : (parseFloat(newTx.cashAmount) || 0) > 0) && (
+                    <div className="denom-section">
+                      <div className="denom-section-title">
+                        <span>💵 فئات المبالغ النقدية</span>
+                        <button
+                          type="button"
+                          className="btn btn-secondary"
+                          style={{ padding: '0.2rem 0.5rem', fontSize: '0.75rem' }}
+                          onClick={() => {
+                            const amt = newTx.type === 'withdrawal'
+                              ? (parseFloat(newTx.amount) || 0)
+                              : (txSourceType === 'bank' ? (parseFloat(newTx.amount) || 0) : (parseFloat(newTx.cashAmount) || 0));
+                            let remaining = amt;
+                            const breakdown = { denom_200: 0, denom_100: 0, denom_50: 0, denom_20: 0, denom_10: 0, denom_5: 0, denom_1: 0 };
+
+                            breakdown.denom_200 = Math.floor(remaining / 200); remaining %= 200;
+                            breakdown.denom_100 = Math.floor(remaining / 100); remaining %= 100;
+                            breakdown.denom_50 = Math.floor(remaining / 50); remaining %= 50;
+                            breakdown.denom_20 = Math.floor(remaining / 20); remaining %= 20;
+                            breakdown.denom_10 = Math.floor(remaining / 10); remaining %= 10;
+                            breakdown.denom_5 = Math.floor(remaining / 5); remaining %= 5;
+                            breakdown.denom_1 = Math.floor(remaining);
+
+                            setDenominations(breakdown);
+                          }}
+                        >
+                          💡 ملء تلقائي للفئات
+                        </button>
+                      </div>
+
+                      <div className="denom-grid">
+                        {[200, 100, 50, 20, 10, 5, 1].map((denom) => (
+                          <div className="denom-input-group" key={denom}>
+                            <span className="denom-label">{denom} ج.م</span>
+                            <div className="denom-input-row">
+                              <input
+                                type="number"
+                                min="0"
+                                placeholder="0"
+                                value={denominations[`denom_${denom}`] || ''}
+                                onChange={(e) => {
+                                  const val = Math.max(0, parseInt(e.target.value) || 0);
+                                  setDenominations(prev => ({ ...prev, [`denom_${denom}`]: val }));
+                                }}
+                              />
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+
+                      {/* Calculator Summary */}
+                      {(() => {
+                        const totalCalculated =
+                          (Number(denominations.denom_200 || 0) * 200) +
+                          (Number(denominations.denom_100 || 0) * 100) +
+                          (Number(denominations.denom_50 || 0) * 50) +
+                          (Number(denominations.denom_20 || 0) * 20) +
+                          (Number(denominations.denom_10 || 0) * 10) +
+                          (Number(denominations.denom_5 || 0) * 5) +
+                          (Number(denominations.denom_1 || 0) * 1);
+                        const expectedAmount = newTx.type === 'withdrawal'
+                          ? (parseFloat(newTx.amount) || 0)
+                          : (txSourceType === 'bank' ? (parseFloat(newTx.amount) || 0) : (parseFloat(newTx.cashAmount) || 0));
+                        const diff = expectedAmount - totalCalculated;
+                        const isMatch = Math.abs(diff) < 0.01;
+
+                        return (
+                          <div className="denom-calc-summary">
+                            <span className="denom-total-label">إجمالي الفئات:</span>
+                            <span className={`denom-total-value ${isMatch ? 'match' : 'mismatch'}`}>
+                              {totalCalculated.toLocaleString()} ج.م
+                              {expectedAmount > 0 && (
+                                <span style={{ fontSize: '0.8rem', marginRight: '0.5rem', fontWeight: 500 }}>
+                                  {isMatch ? '✓ متطابق' : `(المتبقي: ${diff.toLocaleString()} ج.م)`}
+                                </span>
+                              )}
+                            </span>
+                          </div>
+                        );
+                      })()}
                     </div>
-                    <button
-                      className="btn btn-secondary"
-                      style={{ padding: '0.5rem 1rem', fontSize: '0.85rem', fontWeight: 'bold' }}
-                      onClick={() => { setSelectedBankLedger(null); localStorage.removeItem('selectedBankLedgerId'); }}
+                  )}
+
+                  {/* Notes */}
+                  <div className="form-group" style={{ marginBottom: '2rem' }}>
+                    <label>ملاحظات إضافية</label>
+                    <textarea
+                      rows="3"
+                      placeholder="اكتب أي ملاحظات أو تفاصيل عن الحركة..."
+                      value={newTx.notes}
+                      onChange={(e) => setNewTx(prev => ({ ...prev, notes: e.target.value }))}
+                    ></textarea>
+                  </div>
+
+                  {/* Submit */}
+                  <button
+                    type="submit"
+                    className="btn btn-primary"
+                    style={{
+                      width: '100%',
+                      background: newTx.type === 'deposit' ? 'var(--success)' : newTx.type === 'withdrawal' ? 'var(--danger)' : newTx.type === 'company_transfer' ? '#06b6d4' : '#7c3aed',
+                      fontSize: '1.1rem',
+                      padding: '0.9rem',
+                      boxShadow: newTx.type === 'exchange' ? '0 4px 12px rgba(124, 58, 237, 0.2)' : newTx.type === 'company_transfer' ? '0 4px 12px rgba(6, 182, 212, 0.2)' : ''
+                    }}
+                    disabled={txSubmitting || (() => {
+                      if (newTx.type !== 'exchange') return false;
+                      const incTotal = [200, 100, 50, 20, 10, 5, 1].reduce((sum, d) => sum + (Number(incomingDenominations[`denom_${d}`] || 0) * d), 0);
+                      const outTotal = [200, 100, 50, 20, 10, 5, 1].reduce((sum, d) => sum + (Number(outgoingDenominations[`denom_${d}`] || 0) * d), 0);
+                      return incTotal === 0 || Math.abs(incTotal - outTotal) > 0.01;
+                    })()}
+                  >
+                    {txSubmitting
+                      ? '⏳ جاري التسجيل والحفظ...'
+                      : newTx.type === 'deposit'
+                        ? '📥 تأكيد عملية التوريد'
+                        : newTx.type === 'withdrawal'
+                          ? '📤 تأكيد عملية الصرف'
+                          : newTx.type === 'company_transfer'
+                            ? (currentUser.role === 'manager' ? '🏢 تنفيذ الحوالة للشركة' : '🏢 طلب إذن تحويل للشركة')
+                            : currentUser.role === 'manager'
+                              ? '🔄 تنفيذ عملية التسوية والفك'
+                              : '🔄 طلب إذن تسوية وفك فئات'}
+                  </button>
+                </form>
+              )}
+            </div>
+          )}
+
+          {/* DRIVER PORTAL TAB */}
+          {activeTab === 'driver-portal' && (
+            <DriverPortal user={currentUser} onLogout={handleLogout} />
+          )}
+
+          {/* REPRESENTATIVE DASHBOARD TAB */}
+          {activeTab === 'rep-dashboard' && (
+            <div className="rep-dashboard-container" style={{ direction: 'rtl' }}>
+              {/* Period Filter Header Bar */}
+              <div style={{
+                display: 'flex', justifyContent: 'space-between', alignItems: 'center',
+                background: 'var(--panel-bg)', border: '1px solid var(--border-color)',
+                padding: '0.85rem 1.25rem', borderRadius: '16px', marginBottom: '1.25rem',
+                flexWrap: 'wrap', gap: '1rem'
+              }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
+                  <span style={{ fontSize: '1.3rem' }}>📅</span>
+                  <div>
+                    <div style={{ fontWeight: 800, fontSize: '0.95rem', color: 'var(--text-primary)' }}>
+                      عرض التوريد: {repFilterPeriod === 'current_month'
+                        ? `الشهر الحالي (${getArabicMonthName(new Date().getMonth() + 1, new Date().getFullYear())})`
+                        : repFilterPeriod === 'all'
+                          ? 'سجل التوريدات الكلي (جميع الفترات)'
+                          : `شهر ${getArabicMonthName(repFilterMonth, repFilterYear)}`}
+                    </div>
+                    <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
+                      {repFilterPeriod === 'current_month' ? 'يتم عرض توريدات ومعاملات الشهر الحالي فقط' : 'عرض التوريدات والمعاملات حسب الفلتر المختار'}
+                    </div>
+                  </div>
+                </div>
+
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+                  <button
+                    className={`btn ${repFilterPeriod === 'current_month' ? 'btn-primary' : 'btn-secondary'}`}
+                    style={{ padding: '0.4rem 0.8rem', fontSize: '0.82rem' }}
+                    onClick={() => {
+                      setRepFilterPeriod('current_month');
+                      loadRepLedger('current_month');
+                    }}
+                  >
+                    📅 الشهر الحالي
+                  </button>
+                  <button
+                    className={`btn ${repFilterPeriod === 'all' ? 'btn-primary' : 'btn-secondary'}`}
+                    style={{ padding: '0.4rem 0.8rem', fontSize: '0.82rem' }}
+                    onClick={() => {
+                      setRepFilterPeriod('all');
+                      loadRepLedger('all');
+                    }}
+                  >
+                    🌐 كل الفترات
+                  </button>
+
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.3rem', marginRight: '0.3rem' }}>
+                    <select
+                      value={repFilterMonth}
+                      onChange={(e) => {
+                        const m = parseInt(e.target.value);
+                        setRepFilterMonth(m);
+                        setRepFilterPeriod('custom');
+                        loadRepLedger('custom', m, repFilterYear);
+                      }}
+                      style={{ padding: '0.35rem 0.6rem', fontSize: '0.8rem', borderRadius: '8px', border: '1px solid var(--border-color)', background: 'var(--bg-card)', color: 'var(--text-primary)' }}
                     >
-                      ⬅️ العودة للقائمة العامة للبنوك
-                    </button>
+                      {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].map(m => (
+                        <option key={m} value={m}>{getArabicMonthName(m, '').trim()}</option>
+                      ))}
+                    </select>
+                    <select
+                      value={repFilterYear}
+                      onChange={(e) => {
+                        const y = parseInt(e.target.value);
+                        setRepFilterYear(y);
+                        setRepFilterPeriod('custom');
+                        loadRepLedger('custom', repFilterMonth, y);
+                      }}
+                      style={{ padding: '0.35rem 0.6rem', fontSize: '0.8rem', borderRadius: '8px', border: '1px solid var(--border-color)', background: 'var(--bg-card)', color: 'var(--text-primary)' }}
+                    >
+                      {[2024, 2025, 2026, 2027].map(y => (
+                        <option key={y} value={y}>{y}</option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+              </div>
+
+              {repLedgerLoading && !repLedgerData ? (
+                <div className="no-data-msg">جاري تحميل البيانات... ⏳</div>
+              ) : !repLedgerData ? (
+                <div className="no-data-msg">لا توجد بيانات متاحة لحسابك حالياً.</div>
+              ) : (
+                <>
+                  {/* Rep Balance Card */}
+                  <div style={{
+                    background: 'linear-gradient(135deg, rgba(14,165,233,0.15) 0%, rgba(3,105,161,0.08) 100%)',
+                    border: '2px solid rgba(14,165,233,0.35)',
+                    borderRadius: '20px', padding: '2rem',
+                    position: 'relative', overflow: 'hidden',
+                    marginBottom: '2rem'
+                  }}>
+                    <div style={{ position: 'absolute', top: '-20px', left: '-20px', width: '120px', height: '120px', background: 'rgba(14,165,233,0.08)', borderRadius: '50%' }} />
+                    <div style={{ position: 'relative' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
+                          <span style={{ fontSize: '1.8rem' }}>👤</span>
+                          <span style={{ fontSize: '0.95rem', fontWeight: 700, color: '#38bdf8', textTransform: 'uppercase' }}>
+                            المندوب: {repLedgerData.representative.name} ({repLedgerData.representative.code})
+                          </span>
+                        </div>
+                        <span style={{
+                          background: 'rgba(14,165,233,0.2)', color: '#38bdf8',
+                          padding: '0.3rem 0.8rem', borderRadius: '20px',
+                          fontSize: '0.8rem', fontWeight: 800, border: '1px solid rgba(14,165,233,0.3)'
+                        }}>
+                          📆 {repLedgerData.period === 'all' ? 'السجل الكلي (جميع الفترات)' : `توريدات شهر ${getArabicMonthName(repLedgerData.selectedMonth, repLedgerData.selectedYear)}`}
+                        </span>
+                      </div>
+
+                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '2rem' }}>
+                        <div>
+                          <div style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', marginBottom: '0.2rem' }}>
+                            {repLedgerData.period === 'all' ? 'إجمالي رصيد التوريد الكلي' : `إجمالي توريد شهر ${getArabicMonthName(repLedgerData.selectedMonth, repLedgerData.selectedYear)}`}
+                          </div>
+                          <div style={{ fontSize: '2.5rem', fontWeight: 900, color: '#0ea5e9', letterSpacing: '-1px', lineHeight: 1 }}>
+                            {(repLedgerData.summary.balance ?? 0).toLocaleString('en-US', { minimumFractionDigits: 2 })}
+                            <span style={{ fontSize: '1rem', fontWeight: 400, color: '#7dd3fc', marginRight: '0.4rem' }}>ج.م</span>
+                          </div>
+                        </div>
+
+                        <div style={{ display: 'flex', flexDirection: 'column', justifyContent: 'center', borderRight: '1px solid rgba(255,255,255,0.1)', paddingRight: '2rem' }}>
+                          <div style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>الهاتف: {repLedgerData.representative.phone || 'غير مسجل'}</div>
+                          <div style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>التوكيل: {repLedgerData.representative.agency_name}</div>
+                          <div style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>المشرف: {repLedgerData.representative.supervisor_name || 'بدون مشرف'}</div>
+                        </div>
+                      </div>
+
+                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '1rem', marginTop: '1.5rem', borderTop: '1px solid rgba(255,255,255,0.1)', paddingTop: '1.5rem' }}>
+                        <div style={{ background: 'rgba(16,185,129,0.05)', padding: '0.75rem 1rem', borderRadius: '12px', border: '1px solid rgba(16,185,129,0.15)' }}>
+                          <div style={{ fontSize: '0.75rem', color: '#34d399', marginBottom: '0.1rem' }}>التوريدات النقدية (نقداً)</div>
+                          <strong style={{ color: '#10b981', fontSize: '1.1rem' }}>{(repLedgerData.summary.cashDeposits ?? 0).toLocaleString('en-US')} ج.م</strong>
+                        </div>
+                        <div style={{ background: 'rgba(124,58,237,0.05)', padding: '0.75rem 1rem', borderRadius: '12px', border: '1px solid rgba(124,58,237,0.15)' }}>
+                          <div style={{ fontSize: '0.75rem', color: '#c4b5fd', marginBottom: '0.1rem' }}>تحويلات البنك</div>
+                          <strong style={{ color: '#a78bfa', fontSize: '1.1rem' }}>{(repLedgerData.summary.bankTransferDeposits ?? 0).toLocaleString('en-US')} ج.م</strong>
+                        </div>
+                        <div style={{ background: 'rgba(239,68,68,0.05)', padding: '0.75rem 1rem', borderRadius: '12px', border: '1px solid rgba(239,68,68,0.15)' }}>
+                          <div style={{ fontSize: '0.75rem', color: '#f87171', marginBottom: '0.1rem' }}>إجمالي الصرف الفعلي</div>
+                          <strong style={{ color: '#ef4444', fontSize: '1.1rem' }}>{(repLedgerData.summary.totalWithdrawals ?? 0).toLocaleString('en-US')} ج.م</strong>
+                        </div>
+                      </div>
+                    </div>
                   </div>
 
-                  {/* Summary Metrics Cards */}
-                  <div className="metrics-grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: '1.25rem', marginBottom: '1.5rem' }}>
-                    <div className="metric-card balance" style={{ padding: '1rem 1.25rem' }}>
-                      <span className="metric-title" style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>الرصيد الافتتاحي</span>
-                      <span className="metric-value currency" style={{ fontSize: '1.35rem', fontWeight: 800 }}>
-                        {Number(selectedBankLedger.bank.initial_balance).toLocaleString('en-US', { minimumFractionDigits: 2 })} ج.م
-                      </span>
-                    </div>
-                    <div className="metric-card deposits" style={{ padding: '1rem 1.25rem' }}>
-                      <span className="metric-title" style={{ fontSize: '0.8rem', color: 'var(--success)' }}>📥 إجمالي الإيداعات</span>
-                      <span className="metric-value currency" style={{ fontSize: '1.35rem', color: 'var(--success)', fontWeight: 800 }}>
-                        {Number(selectedBankLedger.summary.totalDeposits).toLocaleString('en-US', { minimumFractionDigits: 2 })} ج.م
-                      </span>
-                    </div>
-                    <div className="metric-card withdrawals" style={{ padding: '1rem 1.25rem' }}>
-                      <span className="metric-title" style={{ fontSize: '0.8rem', color: 'var(--danger)' }}>📤 إجمالي المسحوبات والتحويلات</span>
-                      <span className="metric-value currency" style={{ fontSize: '1.35rem', color: 'var(--danger)', fontWeight: 800 }}>
-                        {Number(selectedBankLedger.summary.totalWithdrawals).toLocaleString('en-US', { minimumFractionDigits: 2 })} ج.م
-                      </span>
-                    </div>
-                    <div className="metric-card balance" style={{ padding: '1rem 1.25rem', background: 'rgba(34, 197, 94, 0.08)', border: '1px solid rgba(34, 197, 94, 0.25)' }}>
-                      <span className="metric-title" style={{ fontSize: '0.8rem', color: 'var(--success)', fontWeight: 'bold' }}>💰 الرصيد البنكي الحالي</span>
-                      <span className="metric-value currency" style={{ fontSize: '1.35rem', color: 'var(--success)', fontWeight: 900 }}>
-                        {Number(selectedBankLedger.summary.balance).toLocaleString('en-US', { minimumFractionDigits: 2 })} ج.م
-                      </span>
-                    </div>
-                  </div>
-
-                  {/* Filter Controls Bar */}
-                  <form className="filter-bar" onSubmit={(e) => e.preventDefault()} style={{ marginBottom: '1.25rem' }}>
-                    <div className="form-group" style={{ minWidth: '170px' }}>
-                      <label style={{ fontSize: '0.8rem', fontWeight: 'bold' }}>نوع المعاملة</label>
-                      <select
-                        value={bankLedgerFilters.type}
-                        onChange={(e) => setBankLedgerFilters({ ...bankLedgerFilters, type: e.target.value })}
-                        style={{ fontSize: '0.85rem' }}
-                      >
-                        <option value="">كل أنواع الحركات</option>
-                        <option value="company_transfer">🏢 تحويلات الشركات فقط</option>
-                        <option value="deposit">📥 التوريدات والإيداعات البنكية</option>
-                        <option value="withdrawal">📤 المصروفات والسحوبات</option>
-                        <option value="bank_transfer">🏦 التحويلات بين البنوك</option>
-                      </select>
-                    </div>
-
-                    <div className="form-group" style={{ minWidth: '140px' }}>
-                      <label style={{ fontSize: '0.8rem', fontWeight: 'bold' }}>من تاريخ</label>
-                      <input
-                        type="date"
-                        value={bankLedgerFilters.startDate}
-                        onChange={(e) => setBankLedgerFilters({ ...bankLedgerFilters, startDate: e.target.value })}
-                        style={{ fontSize: '0.85rem' }}
-                      />
-                    </div>
-
-                    <div className="form-group" style={{ minWidth: '140px' }}>
-                      <label style={{ fontSize: '0.8rem', fontWeight: 'bold' }}>إلى تاريخ</label>
-                      <input
-                        type="date"
-                        value={bankLedgerFilters.endDate}
-                        onChange={(e) => setBankLedgerFilters({ ...bankLedgerFilters, endDate: e.target.value })}
-                        style={{ fontSize: '0.85rem' }}
-                      />
-                    </div>
-
-                    <div className="form-group" style={{ flex: 1, minWidth: '200px' }}>
-                      <label style={{ fontSize: '0.8rem', fontWeight: 'bold' }}>بحث سريع (الشركة / المندوب / البيان)</label>
-                      <input
-                        type="text"
-                        placeholder="ابحث بالاسم، كود العملية، البيان، الشركة..."
-                        value={bankLedgerFilters.search}
-                        onChange={(e) => setBankLedgerFilters({ ...bankLedgerFilters, search: e.target.value })}
-                        style={{ fontSize: '0.85rem' }}
-                      />
-                    </div>
-
-                    <div style={{ display: 'flex', gap: '0.5rem', alignSelf: 'flex-end' }}>
-                      <button
-                        type="button"
-                        className="btn btn-secondary"
-                        onClick={() => setBankLedgerFilters({ type: '', startDate: '', endDate: '', search: '' })}
-                        style={{ padding: '0.45rem 0.85rem', fontSize: '0.8rem' }}
-                      >
-                        إعادة تعيين 🔄
+                  {/* Transactions History Table */}
+                  <div className="panel">
+                    <div className="panel-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                      <h2 className="panel-title">📃 طلبات العمليات وكشف حسابي</h2>
+                      <button className="btn btn-secondary" onClick={() => loadRepLedger()} disabled={repLedgerLoading} style={{ padding: '0.4rem 0.8rem', fontSize: '0.8rem' }}>
+                        🔄 تحديث البيانات
                       </button>
                     </div>
-                  </form>
 
-                  {/* Filtered Transactions List */}
-                  {(() => {
-                    const currentBankId = Number(selectedBankLedger.bank.id);
-
-                    // Filter logic
-                    const filteredTxs = selectedBankLedger.transactions.filter((tx) => {
-                      // Type filter
-                      if (bankLedgerFilters.type && tx.type !== bankLedgerFilters.type) {
-                        return false;
-                      }
-
-                      // Date range filter
-                      if (bankLedgerFilters.startDate) {
-                        const txDateStr = new Date(tx.date).toISOString().split('T')[0];
-                        if (txDateStr < bankLedgerFilters.startDate) return false;
-                      }
-                      if (bankLedgerFilters.endDate) {
-                        const txDateStr = new Date(tx.date).toISOString().split('T')[0];
-                        if (txDateStr > bankLedgerFilters.endDate) return false;
-                      }
-
-                      // Search query
-                      if (bankLedgerFilters.search) {
-                        const q = bankLedgerFilters.search.trim().toLowerCase();
-                        const idMatch = `tx-${String(tx.id).padStart(6, '0')}`.toLowerCase().includes(q) || String(tx.id).includes(q);
-                        const companyMatch = (tx.company_name && tx.company_name.toLowerCase().includes(q)) || (tx.company_code && tx.company_code.toLowerCase().includes(q));
-                        const repMatch = (tx.rep_name && tx.rep_name.toLowerCase().includes(q)) || (tx.rep_code && tx.rep_code.toLowerCase().includes(q));
-                        const bankMatch = (tx.bank_name && tx.bank_name.toLowerCase().includes(q)) || (tx.to_bank_name && tx.to_bank_name.toLowerCase().includes(q));
-                        const notesMatch = tx.notes && tx.notes.toLowerCase().includes(q);
-                        if (!idMatch && !companyMatch && !repMatch && !bankMatch && !notesMatch) {
-                          return false;
-                        }
-                      }
-
-                      return true;
-                    });
-
-                    if (filteredTxs.length === 0) {
-                      return (
-                        <div className="no-data-msg" style={{ padding: '3rem 1rem' }}>
-                          <div style={{ fontSize: '2.5rem', marginBottom: '0.5rem' }}>🔍</div>
-                          <div style={{ fontSize: '1.1rem', fontWeight: 'bold', color: 'var(--text-secondary)' }}>لا توجد أي معاملات مطابقة لفلاتر البحث المحددة.</div>
-                          <div style={{ fontSize: '0.85rem', color: 'var(--text-muted)', marginTop: '0.25rem' }}>جرب تغيير نوع العملية أو مسح فلاتر البحث.</div>
-                        </div>
-                      );
-                    }
-
-                    return (
-                      <div className="table-container">
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0.75rem 1rem', background: 'rgba(255,255,255,0.02)', borderBottom: '1px solid var(--border-color)', fontSize: '0.85rem', flexWrap: 'wrap', gap: '0.5rem' }}>
-                          <div>
-                            عرض <strong>{filteredTxs.length}</strong> معاملة من أصل {selectedBankLedger.transactions.length}
-                          </div>
-                          {bankLedgerFilters.type === 'company_transfer' && (
-                            <span className="badge" style={{ background: 'rgba(6,182,212,0.15)', color: '#22d3ee', border: '1px solid rgba(6,182,212,0.25)', fontWeight: 'bold' }}>
-                              🏢 إجمالي تحويلات الشركات المفلترة: {filteredTxs.reduce((sum, t) => sum + Number(t.amount || 0), 0).toLocaleString('en-US', { minimumFractionDigits: 2 })} ج.م
-                            </span>
-                          )}
-                        </div>
-
+                    <div className="table-container" style={{ margin: 0 }}>
+                      {repLedgerData.transactions.length === 0 ? (
+                        <div className="no-data-msg" style={{ padding: '2rem' }}>لا توجد عمليات مسجلة لحسابك بعد.</div>
+                      ) : (
                         <table>
                           <thead>
                             <tr>
-                              <th>رقم الإيصال والتاريخ</th>
-                              <th>نوع العملية</th>
-                              <th>الجهة المعنية (الشركة / المندوب / البنك)</th>
-                              <th>أثر الرصيد البنكي</th>
+                              <th>رقم الإيصال</th>
+                              <th>التاريخ والوقت</th>
+                              <th>النوع</th>
+                              <th>طريقة الدفع / بند الصرف</th>
                               <th>المبلغ</th>
-                              <th>ملاحظات والإيصال المرفق</th>
-                              <th>بواسطة والحالة</th>
+                              <th>حالة الطلب</th>
+                              <th>ملاحظات</th>
+                              <th>إجراءات</th>
                             </tr>
                           </thead>
                           <tbody>
-                            {filteredTxs.map((tx) => {
-                              // Determine direction & impact
-                              let isOutflow = false; // Outflow = deducted from bank (-), Inflow = added to bank (+)
-                              let impactLabel = '';
-                              let partyNode = null;
-                              let typeBadge = null;
+                            {repLedgerData.transactions.map((tx) => {
+                              const idStr = String(tx.id).padStart(6, '0');
+                              const txDate = new Date(tx.date).toLocaleString('en-US');
 
-                              if (tx.type === 'company_transfer') {
-                                isOutflow = true;
-                                impactLabel = '📉 خصم (تحويل شركة)';
-                                typeBadge = (
-                                  <span className="badge" style={{ background: 'rgba(6,182,212,0.15)', color: '#22d3ee', border: '1px solid rgba(6,182,212,0.3)', fontWeight: 'bold' }}>
-                                    🏢 تحويل لشركة
-                                  </span>
-                                );
-                                partyNode = (
-                                  <div>
-                                    <strong style={{ color: '#22d3ee', fontSize: '0.95rem' }}>🏢 {tx.company_name || 'شركة'}</strong>
-                                    {tx.company_code && <span style={{ fontSize: '0.78rem', color: 'var(--text-muted)', marginRight: '0.3rem' }}>({tx.company_code})</span>}
-                                  </div>
-                                );
-                              } else if (tx.type === 'bank_transfer') {
-                                if (Number(tx.bank_id) === currentBankId) {
-                                  isOutflow = true;
-                                  impactLabel = '📉 خصم (تحويل لبنك آخر)';
-                                  partyNode = <div>🏦 إلى: <strong>{tx.to_bank_name || 'بنك مستلم'}</strong> ({tx.to_bank_code})</div>;
-                                } else {
-                                  isOutflow = false;
-                                  impactLabel = '📈 إضافة (تحويل من بنك)';
-                                  partyNode = <div>🏦 من: <strong>{tx.bank_name || 'بنك مصدر'}</strong> ({tx.bank_code})</div>;
-                                }
-                                typeBadge = (
-                                  <span className="badge" style={{ background: 'rgba(59,130,246,0.15)', color: '#60a5fa', border: '1px solid rgba(59,130,246,0.3)', fontWeight: 'bold' }}>
-                                    🏦 تحويل بنكي
-                                  </span>
-                                );
-                              } else if (tx.type === 'withdrawal') {
-                                if (tx.payment_method === 'bank_transfer') {
-                                  isOutflow = true;
-                                  impactLabel = '📉 خصم (مصروف بنكي)';
-                                } else {
-                                  isOutflow = false;
-                                  impactLabel = '📈 إضافة (من الخزينة النقدية)';
-                                }
-                                const subTypeLabel = tx.withdrawal_sub_type === 'car' ? '🚗 سيارة'
-                                  : tx.withdrawal_sub_type === 'car_gas' ? '⛽ سيارة (جاز)'
-                                    : tx.withdrawal_sub_type === 'car_oil' ? '🛢️ سيارة (زيت)'
-                                      : tx.withdrawal_sub_type === 'salary' ? '💼 راتب'
-                                        : tx.withdrawal_sub_type === 'commission' ? '💰 عمولة'
-                                          : tx.withdrawal_sub_type === 'loan' ? '💸 سلفة'
-                                            : tx.withdrawal_sub_type === 'direct_rent' ? '🏢 إيجار'
-                                              : tx.withdrawal_sub_type === 'direct_operational' ? '🔧 تشغيل'
-                                                : tx.withdrawal_sub_type === 'direct_other' ? '📝 عامة أخرى'
-                                                  : '📤 مصروفات سحب';
-                                typeBadge = (
-                                  <span className="badge badge-withdrawal">
-                                    {subTypeLabel}
-                                  </span>
-                                );
-                                partyNode = (
-                                  <div>
-                                    {tx.rep_name ? (
-                                      <span>👤 {tx.rep_name} ({tx.rep_code})</span>
-                                    ) : (
-                                      <span style={{ color: 'var(--text-secondary)' }}>خزينة مباشرة / البنك</span>
-                                    )}
-                                  </div>
-                                );
-                              } else if (tx.type === 'deposit') {
-                                if (tx.payment_method === 'bank_transfer') {
-                                  isOutflow = false;
-                                  impactLabel = (tx.rep_id || tx.rep_name) ? '📈 إضافة (توريد مندوب)' : '📈 إضافة (إيداع بنكي)';
-                                } else {
-                                  isOutflow = true;
-                                  impactLabel = '📉 خصم (تحويل نقدية للخزينة)';
-                                }
-                                typeBadge = (
-                                  <span className="badge badge-deposit">
-                                    📥 توريد إيداع
-                                  </span>
-                                );
-                                partyNode = (
-                                  <div>
-                                    {tx.rep_name ? (
-                                      <span>👤 {tx.rep_name} ({tx.rep_code})</span>
-                                    ) : (
-                                      <span>خزينة مباشرة</span>
-                                    )}
-                                  </div>
-                                );
+                              let statusLabel = 'مكتمل';
+                              let statusClass = 'approved';
+
+                              if (tx.status === 'pending_receipt') {
+                                statusLabel = '⏳ بانتظار استلام الحسابات';
+                                statusClass = 'pending';
+                              } else if (tx.status === 'pending') {
+                                statusLabel = '⏳ بانتظار موافقة المدير';
+                                statusClass = 'pending';
+                              } else if (tx.status === 'approved') {
+                                statusLabel = tx.type === 'deposit' ? '✔️ تم الاستلام' : '🔑 معتمد - بانتظار الصرف';
+                                statusClass = 'approved';
+                              } else if (tx.status === 'disbursed') {
+                                statusLabel = '💵 تم الصرف والاستلام';
+                                statusClass = 'approved';
+                              } else if (tx.status === 'rejected') {
+                                statusLabel = '❌ مرفوض';
+                                statusClass = 'rejected';
                               }
 
+                              const displayPaymentOrSubType = tx.type === 'deposit'
+                                ? (tx.payment_method === 'bank_transfer' ? '🏧 تحويل بنكي' : '💵 نقدي بالخزينة')
+                                : (tx.withdrawal_sub_type === 'salary' ? '💸 راتب' : tx.withdrawal_sub_type === 'commission' ? '💼 عمولة' : tx.withdrawal_sub_type === 'car' ? '🚗 مصاريف سيارة' : `📤 صرف: ${tx.withdrawal_sub_type || 'عام'}`);
+
                               return (
-                                <tr key={tx.id} style={{ background: tx.type === 'company_transfer' ? 'rgba(6,182,212,0.02)' : 'transparent' }}>
+                                <tr key={tx.id}>
+                                  <td><strong>TX-{idStr}</strong></td>
+                                  <td>{txDate}</td>
                                   <td>
-                                    <div style={{ fontWeight: 'bold', color: 'var(--primary)' }}>TX-{String(tx.id).padStart(6, '0')}</div>
-                                    <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)', marginTop: '0.15rem' }}>
-                                      {new Date(tx.date).toLocaleString('en-US')}
-                                    </div>
+                                    <span className={`badge badge-${tx.type === 'deposit' ? 'wholesale' : 'retail'}`}>
+                                      {tx.type === 'deposit' ? '📥 توريد إيداع' : '📤 إذن صرف'}
+                                    </span>
                                   </td>
-                                  <td>{typeBadge}</td>
-                                  <td>{partyNode}</td>
+                                  <td>{displayPaymentOrSubType}</td>
                                   <td>
-                                    <span style={{
-                                      padding: '0.2rem 0.5rem',
-                                      borderRadius: '6px',
-                                      fontSize: '0.78rem',
-                                      fontWeight: 'bold',
-                                      background: isOutflow ? 'rgba(244, 63, 94, 0.12)' : 'rgba(34, 197, 94, 0.12)',
-                                      color: isOutflow ? '#f43f5e' : '#22c55e',
-                                      border: `1px solid ${isOutflow ? 'rgba(244, 63, 94, 0.25)' : 'rgba(34, 197, 94, 0.25)'}`
-                                    }}>
-                                      {impactLabel}
+                                    <span className={`amount-${tx.type}`} style={{ fontWeight: 'bold' }}>
+                                      {tx.type === 'withdrawal' ? '-' : ''}
+                                      {Number(tx.amount).toLocaleString('en-US', { minimumFractionDigits: 2 })} ج.م
                                     </span>
                                   </td>
                                   <td>
-                                    <strong style={{ fontSize: '1.05rem', color: isOutflow ? 'var(--danger)' : 'var(--success)' }}>
-                                      {isOutflow ? '-' : '+'}{Number((!isOutflow && tx.type === 'deposit' && tx.net_amount !== null && tx.net_amount !== undefined) ? tx.net_amount : tx.amount).toLocaleString('en-US', { minimumFractionDigits: 2 })} ج.م
-                                    </strong>
-                                    {Number(tx.commission_amount) > 0 && (
-                                      <div style={{ fontSize: '0.75rem', color: '#f59e0b', marginTop: '0.2rem', fontWeight: 600 }}>
-                                        ⚡ عمولة فودافون كاش ({tx.commission_rate || 1}%): -{Number(tx.commission_amount).toLocaleString()} ج.م (المبلغ الأولي: {Number(tx.amount).toLocaleString()} ج.م)
-                                      </div>
-                                    )}
+                                    <span className={`status-badge-inline status-${tx.status || 'approved'}`} style={{
+                                      padding: '0.3rem 0.6rem',
+                                      borderRadius: '6px',
+                                      fontSize: '0.8rem',
+                                      fontWeight: 'bold',
+                                      background: tx.status === 'pending_receipt' ? 'rgba(245,158,11,0.15)' : tx.status === 'pending' ? 'rgba(234,179,8,0.15)' : tx.status === 'rejected' ? 'rgba(239,68,68,0.15)' : 'rgba(16,185,129,0.15)',
+                                      color: tx.status === 'pending_receipt' ? '#fbbf24' : tx.status === 'pending' ? '#eab308' : tx.status === 'rejected' ? '#f87171' : '#34d399'
+                                    }}>
+                                      {statusLabel}
+                                    </span>
                                   </td>
-                                  <td style={{ maxWidth: '220px', fontSize: '0.85rem' }}>
-                                    <div>{tx.notes || '—'}</div>
-                                    {tx.receipt_image && (
-                                      <div style={{ marginTop: '0.3rem' }}>
-                                        <a
-                                          href="#"
-                                          onClick={(e) => { e.preventDefault(); setActiveImageModal(tx.receipt_image); }}
-                                          style={{ display: 'inline-flex', alignItems: 'center', gap: '0.2rem', fontSize: '0.78rem', color: '#a78bfa', textDecoration: 'underline', fontWeight: 600 }}
-                                        >
-                                          📎 عرض الإيصال المرفق
-                                        </a>
-                                      </div>
-                                    )}
+                                  <td style={{ maxWidth: '200px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={tx.notes}>
+                                    {tx.notes || '—'}
                                   </td>
                                   <td>
-                                    <div style={{ fontSize: '0.82rem', fontWeight: 600 }}>{tx.creator_name || '—'}</div>
-                                    {tx.approver_name && (
-                                      <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: '0.15rem' }}>
-                                        🔑 اعتماد: {tx.approver_name}
-                                      </div>
-                                    )}
-                                    <div style={{ marginTop: '0.25rem' }}>
-                                      {tx.status === 'pending' ? (
-                                        <span style={{ fontSize: '0.72rem', padding: '0.15rem 0.4rem', borderRadius: '4px', background: 'var(--warning-bg)', color: 'var(--warning)', fontWeight: 'bold' }}>⏳ قيد المراجعة</span>
-                                      ) : tx.status === 'approved' ? (
-                                        <span style={{ fontSize: '0.72rem', padding: '0.15rem 0.4rem', borderRadius: '4px', background: 'rgba(124,58,237,0.15)', color: '#c4b5fd', fontWeight: 'bold' }}>✓ معتمد - بانتظار الصرف</span>
-                                      ) : (
-                                        <span style={{ fontSize: '0.72rem', padding: '0.15rem 0.4rem', borderRadius: '4px', background: 'var(--success-bg)', color: 'var(--success)', fontWeight: 'bold' }}>✔️ مكتمل</span>
-                                      )}
-                                    </div>
+                                    <button
+                                      className="btn btn-secondary"
+                                      style={{ padding: '0.3rem 0.6rem', fontSize: '0.75rem', backgroundColor: 'rgba(14,165,233,0.08)', color: 'var(--primary)', borderColor: 'rgba(14,165,233,0.2)' }}
+                                      onClick={() => handlePrintReceipt({
+                                        ...tx,
+                                        rep_name: repLedgerData.representative.name,
+                                        rep_code: repLedgerData.representative.code,
+                                        agency_name: repLedgerData.representative.agency_name
+                                      })}
+                                    >
+                                      🖨️ طباعة الإيصال
+                                    </button>
                                   </td>
                                 </tr>
                               );
                             })}
                           </tbody>
                         </table>
-                      </div>
-                    );
-                  })()}
-                </div>
-              ) : (
-                /* ALL BANKS TABLE */
-                <div className="table-container">
-                  {banks.length === 0 ? (
-                    <div className="no-data-msg">لا يوجد حسابات بنكية مسجلة بالنظام حالياً.</div>
-                  ) : (
-                    <table>
-                      <thead>
-                        <tr>
-                          <th>كود البنك</th>
-                          <th>اسم البنك</th>
-                          <th>رقم الحساب</th>
-                          <th>الرصيد الافتتاحي</th>
-                          <th>إجمالي الإيداعات</th>
-                          <th>إجمالي السحوبات</th>
-                          <th>الرصيد الحالي</th>
-                          <th>الإجراءات</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {banks.map((bank) => (
-                          <tr key={bank.id}>
-                            <td><strong>{bank.code}</strong></td>
-                            <td>{bank.name}</td>
-                            <td><code>{bank.account_number}</code></td>
-                            <td>{Number(bank.initial_balance).toLocaleString()} ج.م</td>
-                            <td style={{ color: 'var(--success)', fontWeight: 600 }}>{Number(bank.total_deposits).toLocaleString()} ج.م</td>
-                            <td style={{ color: 'var(--danger)', fontWeight: 600 }}>{Number(bank.total_withdrawals).toLocaleString()} ج.م</td>
-                            <td>
-                              <span style={{ fontWeight: 800, color: Number(bank.balance) >= 0 ? 'var(--success)' : 'var(--danger)' }}>
-                                {Number(bank.balance).toLocaleString('en-US', { minimumFractionDigits: 2 })} ج.م
-                              </span>
-                            </td>
-                            <td>
-                              <div style={{ display: 'flex', gap: '0.5rem' }}>
-                                <button
-                                  className="btn btn-secondary"
-                                  style={{ padding: '0.4rem 0.8rem', fontSize: '0.8rem' }}
-                                  onClick={() => handleViewBankLedger(bank.id)}
-                                >
-                                  📂 كشف حساب
-                                </button>
-                                {currentUser.role === 'manager' && (
-                                  <button
-                                    className="btn btn-secondary btn-xs"
-                                    style={{ padding: '0.15rem 0.4rem', fontSize: '0.65rem', backgroundColor: 'var(--danger-bg)', color: 'var(--danger)', borderColor: 'rgba(244, 63, 94, 0.2)' }}
-                                    onClick={() => handleDeleteBank(bank.id, bank.name)}
-                                  >
-                                    🗑️ حذف
-                                  </button>
-                                )}
-                              </div>
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  )}
-                </div>
+                      )}
+                    </div>
+                  </div>
+                </>
               )}
             </div>
+          )}
 
-            {/* Add Bank Panel */}
-            {currentUser.role === 'manager' && (
-              <div className="panel">
+          {/* REPRESENTATIVE REQUEST NEW TRANSACTION TAB */}
+          {activeTab === 'rep-new-tx' && (
+            <div className="panel" style={{ maxWidth: '600px', margin: '0 auto', direction: 'rtl' }}>
+              <div className="panel-header">
+                <h2 className="panel-title">💸 طلب حركة جديدة (توريد / إذن صرف)</h2>
+              </div>
+
+              {txError && <div className="alert alert-error">⚠️ {txError}</div>}
+              {txSuccess && <div className="alert alert-success">✔️ {txSuccess}</div>}
+
+              <form onSubmit={async (e) => {
+                e.preventDefault();
+                if (txSubmitting) return;
+                setTxError('');
+                setTxSuccess(null);
+                setTxSubmitting(true);
+
+                try {
+                  // Build request body
+                  let body = {
+                    type: newTx.type,
+                    notes: newTx.notes
+                  };
+
+                  if (newTx.type === 'deposit') {
+                    const cashAmt = parseFloat(newTx.cashAmount) || 0;
+                    const bankAmt = parseFloat(newTx.bankTransferAmount) || 0;
+
+                    if (cashAmt <= 0 && bankAmt <= 0) {
+                      setTxError('يرجى إدخال مبلغ توريد نقدي أو تحويل بنكي');
+                      return;
+                    }
+
+                    body.cash_amount = cashAmt;
+                    body.bank_transfer_amount = bankAmt;
+
+                    if (cashAmt > 0) {
+                      body.denominations = denominations;
+                    }
+
+                    if (bankAmt > 0) {
+                      if (!newTx.bankId) {
+                        setTxError('يرجى اختيار الحساب البنكي للتوريد بالتحويل');
+                        return;
+                      }
+                      body.bank_id = newTx.bankId;
+                      body.receipt_image_bank = receiptImageBank;
+                    }
+                  } else {
+                    const amountVal = parseFloat(newTx.amount) || 0;
+                    if (amountVal <= 0) {
+                      setTxError('يرجى إدخال مبلغ الصرف المطلوب');
+                      return;
+                    }
+                    const subType = newTx.withdrawal_sub_type || 'loan';
+                    if (subType.startsWith('car') && !newTx.carId) {
+                      setTxError('يرجى اختيار السيارة لمصاريف السيارات');
+                      return;
+                    }
+                    body.amount = amountVal;
+                    body.withdrawal_sub_type = subType;
+                    if (subType.startsWith('car')) {
+                      body.car_id = newTx.carId;
+                    }
+                  }
+
+                  const res = await fetch('/api/transactions', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(body)
+                  });
+                  const data = await res.json();
+                  if (res.ok) {
+                    setTxSuccess(data.message || 'تم تقديم طلبك بنجاح!');
+                    setNewTx({ type: 'deposit', repId: '', bankId: '', carId: '', amount: '', cashAmount: '', bankTransferAmount: '', notes: '', payment_method: 'cash', withdrawal_sub_type: '' });
+                    setDenominations({ denom_200: 0, denom_100: 0, denom_50: 0, denom_20: 0, denom_10: 0, denom_5: 0, denom_1: 0 });
+                    setReceiptImageBank(null);
+                    loadRepLedger();
+                    setTimeout(() => setActiveTab('rep-dashboard'), 1500);
+                  } else {
+                    setTxError(data.error || 'حدث خطأ أثناء حفظ المعاملة');
+                  }
+                } catch (err) {
+                  setTxError('تعذر الاتصال بالسيرفر');
+                } finally {
+                  setTxSubmitting(false);
+                }
+              }}>
+                {/* Request Type */}
+                <div className="form-group" style={{ marginBottom: '1.5rem' }}>
+                  <label>نوع الطلب <span style={{ color: 'var(--danger)' }}>*</span></label>
+                  <div style={{ display: 'flex', gap: '1rem', marginTop: '0.4rem' }}>
+                    <button
+                      type="button"
+                      onClick={() => setNewTx({ ...newTx, type: 'deposit', withdrawal_sub_type: '' })}
+                      style={{
+                        flex: 1, padding: '0.75rem', borderRadius: '10px', fontWeight: 'bold', border: '2px solid',
+                        borderColor: newTx.type === 'deposit' ? 'var(--success)' : 'transparent',
+                        background: newTx.type === 'deposit' ? 'rgba(16,185,129,0.15)' : 'rgba(255,255,255,0.05)',
+                        color: newTx.type === 'deposit' ? '#10b981' : 'var(--text-secondary)',
+                        transition: 'all 0.2s', cursor: 'pointer'
+                      }}
+                    >
+                      📥 طلب توريد نقدية
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setNewTx({ ...newTx, type: 'withdrawal', withdrawal_sub_type: 'loan' })}
+                      style={{
+                        flex: 1, padding: '0.75rem', borderRadius: '10px', fontWeight: 'bold', border: '2px solid',
+                        borderColor: newTx.type === 'withdrawal' ? 'var(--danger)' : 'transparent',
+                        background: newTx.type === 'withdrawal' ? 'rgba(239,68,68,0.15)' : 'rgba(255,255,255,0.05)',
+                        color: newTx.type === 'withdrawal' ? '#ef4444' : 'var(--text-secondary)',
+                        transition: 'all 0.2s', cursor: 'pointer'
+                      }}
+                    >
+                      📤 طلب إذن صرف نقدية
+                    </button>
+                  </div>
+                </div>
+
+                {/* Deposit-specific Fields */}
+                {newTx.type === 'deposit' && (
+                  <>
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1.5rem', marginBottom: '1.5rem' }}>
+                      {/* Cash portion */}
+                      <div className="form-group">
+                        <label>💵 توريد نقدي بالخزينة (ج.م)</label>
+                        <input
+                          type="number"
+                          min="0"
+                          placeholder="0.00"
+                          value={newTx.cashAmount}
+                          onChange={(e) => setNewTx({ ...newTx, cashAmount: e.target.value })}
+                        />
+                      </div>
+
+                      {/* Bank transfer portion */}
+                      <div className="form-group">
+                        <label>🏦 تحويل بنكي مباشر (ج.م)</label>
+                        <input
+                          type="number"
+                          min="0"
+                          placeholder="0.00"
+                          value={newTx.bankTransferAmount}
+                          onChange={(e) => setNewTx({ ...newTx, bankTransferAmount: e.target.value })}
+                        />
+                      </div>
+                    </div>
+
+                    {/* Bank Account Selection - show if bankTransferAmount > 0 */}
+                    {parseFloat(newTx.bankTransferAmount) > 0 && (
+                      <div className="form-group" style={{ marginBottom: '1.5rem' }}>
+                        <label>الحساب البنكي / المحفظة المستلمة <span style={{ color: 'var(--danger)' }}>*</span></label>
+                        <select
+                          value={newTx.bankId}
+                          onChange={(e) => setNewTx({ ...newTx, bankId: e.target.value })}
+                          required
+                        >
+                          <option value="">اختر الحساب البنكي / المحفظة...</option>
+                          {banks.map(b => (
+                            <option key={b.id} value={b.id}>{b.name} ({b.code}) — {b.account_number}</option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
+
+                    {/* Receipt Image Upload - show if bankTransferAmount > 0 */}
+                    {parseFloat(newTx.bankTransferAmount) > 0 && (
+                      <div className="form-group" style={{ marginBottom: '1.5rem' }}>
+                        <label>📎 صورة إيصال / فاتورة التحويل (اختياري)</label>
+                        <div style={{ marginTop: '0.4rem' }}>
+                          <input
+                            type="file"
+                            accept="image/*"
+                            id="rep-receipt-upload"
+                            style={{ display: 'none' }}
+                            onChange={async (e) => {
+                              const file = e.target.files[0];
+                              if (!file) return;
+                              try {
+                                const compressed = await compressImage(file);
+                                setReceiptImageBank(compressed);
+                              } catch (err) {
+                                console.error('Image compression failed, using fallback reader:', err);
+                                const reader = new FileReader();
+                                reader.onloadend = () => setReceiptImageBank(reader.result);
+                                reader.readAsDataURL(file);
+                              }
+                            }}
+                          />
+                          <label
+                            htmlFor="rep-receipt-upload"
+                            style={{
+                              display: 'inline-flex', alignItems: 'center', gap: '0.5rem',
+                              padding: '0.5rem 1rem', borderRadius: '8px', cursor: 'pointer',
+                              background: receiptImageBank ? 'rgba(16,185,129,0.1)' : 'rgba(255,255,255,0.05)',
+                              border: receiptImageBank ? '1px solid rgba(16,185,129,0.4)' : '1px dashed rgba(255,255,255,0.2)',
+                              color: receiptImageBank ? 'var(--success)' : 'var(--text-secondary)',
+                              fontSize: '0.9rem', transition: 'all 0.2s'
+                            }}
+                          >
+                            {receiptImageBank ? '✅ تم رفع الصورة' : '📷 اختر صورة الإيصال'}
+                          </label>
+                          {receiptImageBank && (
+                            <div style={{ marginTop: '0.75rem', display: 'flex', gap: '0.75rem', alignItems: 'flex-start' }}>
+                              <img
+                                src={receiptImageBank}
+                                alt="Receipt preview"
+                                style={{ maxWidth: '180px', maxHeight: '120px', borderRadius: '8px', border: '1px solid var(--border-color)', objectFit: 'cover' }}
+                              />
+                              <button
+                                type="button"
+                                className="btn btn-secondary"
+                                style={{ padding: '0.3rem 0.6rem', fontSize: '0.75rem', color: 'var(--danger)' }}
+                                onClick={() => { setReceiptImageBank(null); document.getElementById('rep-receipt-upload').value = ''; }}
+                              >
+                                ✕ إزالة الصورة
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Denominations Calculator - show if cashAmount > 0 */}
+                    {parseFloat(newTx.cashAmount) > 0 && (
+                      <div className="denom-section" style={{ marginBottom: '1.5rem' }}>
+                        <div className="denom-section-title">
+                          <span>💵 فئات المبلغ النقدي المودع بالخزينة</span>
+                          <button
+                            type="button"
+                            className="btn btn-secondary"
+                            style={{ padding: '0.2rem 0.5rem', fontSize: '0.75rem' }}
+                            onClick={() => {
+                              const amt = parseFloat(newTx.cashAmount) || 0;
+                              let remaining = amt;
+                              const breakdown = { denom_200: 0, denom_100: 0, denom_50: 0, denom_20: 0, denom_10: 0, denom_5: 0, denom_1: 0 };
+                              breakdown.denom_200 = Math.floor(remaining / 200); remaining %= 200;
+                              breakdown.denom_100 = Math.floor(remaining / 100); remaining %= 100;
+                              breakdown.denom_50 = Math.floor(remaining / 50); remaining %= 50;
+                              breakdown.denom_20 = Math.floor(remaining / 20); remaining %= 20;
+                              breakdown.denom_10 = Math.floor(remaining / 10); remaining %= 10;
+                              breakdown.denom_5 = Math.floor(remaining / 5); remaining %= 5;
+                              breakdown.denom_1 = Math.floor(remaining);
+                              setDenominations(breakdown);
+                            }}
+                          >
+                            💡 ملء تلقائي للفئات
+                          </button>
+                        </div>
+                        <div className="denom-grid">
+                          {[200, 100, 50, 20, 10, 5, 1].map((denom) => (
+                            <div className="denom-input-group" key={denom}>
+                              <span className="denom-label">{denom} ج.م</span>
+                              <input
+                                type="number"
+                                min="0"
+                                placeholder="0"
+                                value={denominations[`denom_${denom}`] || ''}
+                                onChange={(e) => {
+                                  const val = Math.max(0, parseInt(e.target.value) || 0);
+                                  setDenominations(prev => ({ ...prev, [`denom_${denom}`]: val }));
+                                }}
+                              />
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </>
+                )}
+
+                {/* Withdrawal-specific Fields */}
+                {newTx.type === 'withdrawal' && (
+                  <>
+                    <div className="form-group" style={{ marginBottom: '1.5rem' }}>
+                      <label>بند الصرف (إذن صرف) <span style={{ color: 'var(--danger)' }}>*</span></label>
+                      <select
+                        value={newTx.withdrawal_sub_type || 'loan'}
+                        onChange={(e) => setNewTx({ ...newTx, withdrawal_sub_type: e.target.value, carId: e.target.value.startsWith('car') ? newTx.carId : '' })}
+                        required
+                      >
+                        <option value="loan">💵 طلب سلفة</option>
+                        <option value="car_gas">⛽ مصاريف سيارة (جاز)</option>
+                        <option value="car_oil">🛢️ مصاريف سيارة (زيت/صيانة)</option>
+                        <option value="car_other">🚗 مصاريف سيارة (مصاريف أخرى)</option>
+                      </select>
+                    </div>
+
+                    {(newTx.withdrawal_sub_type || '').startsWith('car') && (
+                      <div className="form-group" style={{ marginBottom: '1.5rem' }}>
+                        <label>السيارة المخصصة <span style={{ color: 'var(--danger)' }}>*</span></label>
+                        <select
+                          value={newTx.carId || ''}
+                          onChange={(e) => setNewTx({ ...newTx, carId: e.target.value })}
+                          required
+                        >
+                          <option value="">-- اختر السيارة --</option>
+                          {carsList.map(c => (
+                            <option key={c.id} value={c.id}>
+                              🚗 {c.plate_number} {c.driver_name ? `(${c.driver_name})` : ''}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
+
+                    <div className="form-group" style={{ marginBottom: '1.5rem' }}>
+                      <label>قيمة مبلغ الصرف المطلوبة (ج.م) <span style={{ color: 'var(--danger)' }}>*</span></label>
+                      <input
+                        type="number"
+                        min="1"
+                        placeholder="أدخل مبلغ الصرف المطلوب"
+                        value={newTx.amount}
+                        onChange={(e) => setNewTx({ ...newTx, amount: e.target.value })}
+                        required
+                      />
+                    </div>
+                  </>
+                )}
+
+                {/* Common Notes */}
+                <div className="form-group" style={{ marginBottom: '2rem' }}>
+                  <label>بيان الملاحظات / التفاصيل</label>
+                  <textarea
+                    rows="3"
+                    placeholder="اكتب تفاصيل أو بيان إضافي عن العملية..."
+                    value={newTx.notes}
+                    onChange={(e) => setNewTx({ ...newTx, notes: e.target.value })}
+                  ></textarea>
+                </div>
+
+                <button
+                  type="submit"
+                  className="btn btn-primary"
+                  style={{ width: '100%', background: newTx.type === 'deposit' ? 'var(--success)' : 'var(--danger)', fontSize: '1.1rem', padding: '0.9rem' }}
+                  disabled={txSubmitting}
+                >
+                  {txSubmitting
+                    ? '⏳ جاري التقديم...'
+                    : newTx.type === 'deposit'
+                      ? '📥 تقديم طلب التوريد'
+                      : '📤 تقديم طلب إذن الصرف'}
+                </button>
+              </form>
+            </div>
+          )}
+
+          {/* AGENCIES TAB */}
+          {activeTab === 'agencies' && (
+            <div className="grid-2col" style={{ gridTemplateColumns: currentUser.role === 'manager' ? '2fr 1fr' : '1fr' }}>
+              {/* Agencies list */}
+              <div className="panel" style={{ width: '100%' }}>
                 <div className="panel-header">
-                  <h2 className="panel-title">➕ إضافة حساب بنكي جديد</h2>
+                  <h2 className="panel-title">🏢 دليل التوكيلات والحسابات المشتركة</h2>
                 </div>
 
-                {bankError && <div className="alert alert-error">⚠️ {bankError}</div>}
-                {bankSuccess && <div className="alert alert-success">✔️ {bankSuccess}</div>}
+                {selectedAgencyLedger ? (
+                  /* INDIVIDUAL AGENCY LEDGER */
+                  <div>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.5rem', background: 'rgba(255,255,255,0.03)', padding: '1rem', borderRadius: '12px', border: '1px solid var(--border-color)' }}>
+                      <div>
+                        <h3 style={{ color: 'var(--primary)', fontWeight: 800 }}>{selectedAgencyLedger.agency.name}</h3>
+                        <p style={{ color: 'var(--text-secondary)', fontSize: '0.85rem' }}>كود التوكيل: {selectedAgencyLedger.agency.code} | تاريخ التأسيس: {new Date(selectedAgencyLedger.agency.created_at).toLocaleDateString('en-US')}</p>
+                      </div>
+                      <button className="btn btn-secondary" onClick={() => { setSelectedAgencyLedger(null); localStorage.removeItem('selectedAgencyLedgerId'); }}>العودة للقائمة ⬅</button>
+                    </div>
 
-                <form onSubmit={handleAddBank}>
-                  <div className="form-group" style={{ marginBottom: '1rem' }}>
-                    <label>كود الحساب (مختصر) <span style={{ color: 'var(--danger)' }}>*</span></label>
-                    <input
-                      type="text"
-                      value={newBank.code}
-                      readOnly
-                      disabled
-                      style={{ background: 'rgba(255,255,255,0.05)', cursor: 'not-allowed' }}
-                    />
-                  </div>
-                  <div className="form-group" style={{ marginBottom: '1rem' }}>
-                    <label>اسم البنك <span style={{ color: 'var(--danger)' }}>*</span></label>
-                    <input
-                      type="text"
-                      placeholder="مثال: البنك التجاري الدولي (CIB)"
-                      value={newBank.name}
-                      onChange={(e) => setNewBank({ ...newBank, name: e.target.value })}
-                      required
-                    />
-                  </div>
-                  <div className="form-group" style={{ marginBottom: '1rem' }}>
-                    <label>رقم الحساب <span style={{ color: 'var(--danger)' }}>*</span></label>
-                    <input
-                      type="text"
-                      placeholder="مثال: 100055998877"
-                      value={newBank.account_number}
-                      onChange={(e) => setNewBank({ ...newBank, account_number: e.target.value })}
-                      required
-                    />
-                  </div>
-                  <div className="form-group" style={{ marginBottom: '1rem' }}>
-                    <label>اسم صاحب الحساب <span style={{ color: 'var(--text-muted)' }}>(اختياري)</span></label>
-                    <input
-                      type="text"
-                      placeholder="مثال: شركة النور للتجارة"
-                      value={newBank.account_name}
-                      onChange={(e) => setNewBank({ ...newBank, account_name: e.target.value })}
-                    />
-                  </div>
-                  <div className="form-group" style={{ marginBottom: '1rem' }}>
-                    <label>الفرع <span style={{ color: 'var(--text-muted)' }}>(اختياري)</span></label>
-                    <input
-                      type="text"
-                      placeholder="مثال: فرع الدقي الرئيسي"
-                      value={newBank.branch}
-                      onChange={(e) => setNewBank({ ...newBank, branch: e.target.value })}
-                    />
-                  </div>
-                  <div className="form-group" style={{ marginBottom: '1.5rem' }}>
-                    <label>الرصيد الافتتاحي (ج.م)</label>
-                    <input
-                      type="number"
-                      step="0.01"
-                      placeholder="0.00"
-                      value={newBank.initial_balance}
-                      onChange={(e) => setNewBank({ ...newBank, initial_balance: e.target.value })}
-                    />
-                  </div>
-                  <button type="submit" className="btn btn-primary" style={{ width: '100%' }}>حفظ الحساب الجديد</button>
-                </form>
-              </div>
-            )}
-          </div>
-        </div>
-      )}
-
-
-
-      {/* DETAILED PREVIEW & INSPECTION OVERLAY MODAL FOR MANAGER */}
-      {previewingTx && (
-        <div style={{
-          position: 'fixed', top: 0, left: 0, right: 0, bottom: 0,
-          background: 'rgba(15, 23, 42, 0.88)', backdropFilter: 'blur(10px)',
-          display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1100,
-          direction: 'rtl', padding: '1.5rem'
-        }}>
-          <div className="panel" style={{ width: '100%', maxWidth: '720px', maxHeight: '92vh', overflowY: 'auto', border: '1px solid rgba(255,255,255,0.15)', boxShadow: '0 25px 60px rgba(0,0,0,0.6)', background: 'linear-gradient(145deg, #1e293b 0%, #0f172a 100%)', borderRadius: '24px', padding: '1.75rem' }}>
-
-            {/* Header */}
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid #334155', paddingBottom: '1rem', marginBottom: '1.25rem' }}>
-              <div>
-                <span className="badge badge-withdrawal" style={{ fontSize: '0.8rem', marginBottom: '0.3rem', display: 'inline-block' }}>
-                  💳 إذن طلب صرف معلق
-                </span>
-                <h2 style={{ margin: 0, color: '#f8fafc', fontWeight: 900, fontSize: '1.4rem' }}>
-                  طلب رقم: TX-{String(previewingTx.id).padStart(6, '0')}
-                </h2>
-              </div>
-              <button
-                className="btn btn-secondary"
-                onClick={() => setPreviewingTx(null)}
-                style={{ padding: '0.4rem 0.8rem', borderRadius: '10px', fontSize: '0.9rem', cursor: 'pointer' }}
-              >
-                ✕ إغلاق
-              </button>
-            </div>
-              {/* Dual Bank Deposit Transfer Banner if Bank Deposit */}
-              {(previewingTx.bank_name || previewingTx.bank_id || previewingTx.withdrawal_sub_type === 'bank_deposit') && (
-                <div style={{ background: 'linear-gradient(135deg, rgba(56, 189, 248, 0.15), rgba(14, 165, 233, 0.05))', border: '1px solid #0284c7', borderRadius: '16px', padding: '1.15rem', marginBottom: '1.25rem' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '1.05rem', fontWeight: 900, color: '#38bdf8', marginBottom: '0.5rem' }}>
-                    🏦 تحويل وإيداع مالي من الخزينة لحساب البنك
-                  </div>
-                  <div style={{ fontSize: '0.9rem', color: '#f8fafc', lineHeight: '1.6' }}>
-                    العملية عبارة عن <strong>سحب نقدية من الخزينة الرئيسية</strong> وتحويلها للإيداع في <strong>{previewingTx.bank_name || 'الحساب البنكي'}</strong> {previewingTx.bank_account_number ? `(رقم الحساب: ${previewingTx.bank_account_number})` : ''}.
-                  </div>
-                </div>
-              )}
-
-              {/* Financial Liquidity & Cover Gauge */}
-              {previewingTx.payment_method !== 'bank_transfer' ? (
-                <div style={{ background: 'rgba(15, 23, 42, 0.6)', border: '1px solid #334155', borderRadius: '16px', padding: '1.15rem', marginBottom: '1.25rem' }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem' }}>
-                    <span style={{ fontWeight: 'bold', fontSize: '0.9rem', color: '#cbd5e1' }}>🏦 تحليل غطاء رصيد الخزينة الحالي:</span>
-                    <span style={{ fontSize: '0.8rem', color: '#94a3b8' }}>صرف نقدي من الخزينة الرئيسية</span>
-                  </div>
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '0.75rem', textAlign: 'center' }}>
-                    <div style={{ background: '#1e293b', padding: '0.75rem', borderRadius: '12px', border: '1px solid #334155' }}>
-                      <div style={{ fontSize: '0.75rem', color: '#94a3b8' }}>رصيد الخزينة الحالي</div>
-                      <div style={{ fontSize: '1.2rem', fontWeight: 900, color: '#38bdf8', marginTop: '0.2rem' }}>
-                        {(dashboardData.summary.safeBalance || 0).toLocaleString('ar-EG', { minimumFractionDigits: 2 })} ج.م
+                    <div className="metrics-grid" style={{ gridTemplateColumns: 'repeat(5, 1fr)', gap: '1rem', marginBottom: '1.5rem' }}>
+                      <div className="metric-card deposits" style={{ padding: '1rem', background: 'rgba(16,185,129,0.05)', border: '1px solid rgba(16,185,129,0.2)' }}>
+                        <span className="metric-title" style={{ fontSize: '0.8rem', color: '#34d399' }}>📥 توريدات الخزينة (نقدي)</span>
+                        <span className="metric-value currency" style={{ fontSize: '1.25rem', color: '#10b981' }}>{(selectedAgencyLedger.summary.cashDeposits ?? 0).toLocaleString()} ج.م</span>
+                      </div>
+                      <div className="metric-card withdrawals" style={{ padding: '1rem', background: 'rgba(244,63,94,0.05)', border: '1px solid rgba(244,63,94,0.2)' }}>
+                        <span className="metric-title" style={{ fontSize: '0.8rem', color: '#fca5a5' }}>📤 إجمالي الصرف (نقدي)</span>
+                        <span className="metric-value currency" style={{ fontSize: '1.25rem', color: '#f43f5e' }}>{(selectedAgencyLedger.summary.totalWithdrawals ?? 0).toLocaleString()} ج.م</span>
+                      </div>
+                      <div className="metric-card balance" style={{ padding: '1rem', background: 'rgba(16,185,129,0.15)', border: '1px solid rgba(16,185,129,0.35)' }}>
+                        <span className="metric-title" style={{ fontSize: '0.8rem', color: '#34d399', fontWeight: 'bold' }}>💵 رصيد خزينة التوكيل</span>
+                        <span className="metric-value currency" style={{ fontSize: '1.35rem', color: '#10b981', fontWeight: 800 }}>{(selectedAgencyLedger.summary.cashBalance ?? 0).toLocaleString()} ج.م</span>
+                      </div>
+                      <div className="metric-card deposits" style={{ padding: '1rem', background: 'rgba(124,58,237,0.05)', border: '1px solid rgba(124,58,237,0.2)' }}>
+                        <span className="metric-title" style={{ fontSize: '0.8rem', color: '#c4b5fd' }}>🏧 تحويلات كاش (بنك)</span>
+                        <span className="metric-value currency" style={{ fontSize: '1.25rem', color: '#a78bfa' }}>{(selectedAgencyLedger.summary.bankTransferDeposits ?? 0).toLocaleString()} ج.م</span>
+                      </div>
+                      <div className="metric-card balance" style={{ padding: '1rem', background: 'linear-gradient(135deg, rgba(16,185,129,0.1) 0%, rgba(124,58,237,0.1) 100%)', border: '1px solid rgba(255,255,255,0.15)' }}>
+                        <span className="metric-title" style={{ fontSize: '0.8rem', color: 'var(--text-primary)', fontWeight: 'bold' }}>📈 الرصيد الإجمالي للتوكيل</span>
+                        <span className="metric-value currency" style={{ fontSize: '1.35rem', color: 'var(--text-primary)', fontWeight: 900 }}>{(selectedAgencyLedger.summary.balance ?? 0).toLocaleString()} ج.م</span>
                       </div>
                     </div>
-                    <div style={{ background: '#1e293b', padding: '0.75rem', borderRadius: '12px', border: '1px solid #334155' }}>
-                      <div style={{ fontSize: '0.75rem', color: '#94a3b8' }}>المبلغ المطلوب صرفه</div>
-                      <div style={{ fontSize: '1.2rem', fontWeight: 900, color: '#f43f5e', marginTop: '0.2rem' }}>
-                        -{Number(previewingTx.amount).toLocaleString('ar-EG', { minimumFractionDigits: 2 })} ج.م
-                      </div>
+
+                    <div className="table-container">
+                      {selectedAgencyLedger.transactions.length === 0 ? (
+                        <div className="no-data-msg">لم يتم تسجيل أي عمليات نقدية لمناديب هذا التوكيل بعد.</div>
+                      ) : (
+                        <table>
+                          <thead>
+                            <tr>
+                              <th>التاريخ والوقت</th>
+                              <th>اسم المندوب (كوده)</th>
+                              <th>العملية</th>
+                              <th>طريقة الدفع</th>
+                              <th>المبلغ</th>
+                              <th>ملاحظات</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {selectedAgencyLedger.transactions.map((tx) => (
+                              <tr key={tx.id}>
+                                <td>{new Date(tx.date).toLocaleString('en-US')}</td>
+                                <td>{tx.rep_name ? `${tx.rep_name} (${tx.rep_code})` : (tx.bank_name ? `إلى بنك: ${tx.bank_name}` : '—')}</td>
+                                <td>
+                                  <span className={`badge badge-${tx.type}`}>
+                                    {tx.type === 'deposit' ? '📥 توريد' : '📤 صرف'}
+                                    {tx.withdrawal_sub_type === 'car' ? ' - سيارة' :
+                                      tx.withdrawal_sub_type === 'car_gas' ? ' - سيارة (جاز)' :
+                                        tx.withdrawal_sub_type === 'car_oil' ? ' - سيارة (زيت)' :
+                                          tx.withdrawal_sub_type === 'car_other' ? ' - سيارة (مصاريف أخرى)' :
+                                            tx.withdrawal_sub_type === 'salary' ? ' - راتب' :
+                                              tx.withdrawal_sub_type === 'commission' ? ' - عمولة' :
+                                                tx.withdrawal_sub_type === 'loan' ? ' - سلفة' :
+                                                  tx.withdrawal_sub_type === 'direct_rent' ? ' - إيجار' :
+                                                    tx.withdrawal_sub_type === 'direct_operational' ? ' - تشغيل' :
+                                                      tx.withdrawal_sub_type === 'direct_other' ? ' - عامة أخرى' :
+                                                        tx.withdrawal_sub_type === 'other' ? ' - صرف عام' : ''}
+                                  </span>
+                                </td>
+                                <td>
+                                  {tx.payment_method === 'bank_transfer' ? (
+                                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem', padding: '0.2rem 0.6rem', borderRadius: '20px', fontSize: '0.78rem', fontWeight: 700, background: 'rgba(124,58,237,0.15)', color: '#a78bfa', border: '1px solid rgba(124,58,237,0.25)' }}>🏧 تحويل بنكي</span>
+                                  ) : (
+                                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem', padding: '0.2rem 0.6rem', borderRadius: '20px', fontSize: '0.78rem', fontWeight: 700, background: 'rgba(16,185,129,0.12)', color: '#10b981', border: '1px solid rgba(16,185,129,0.25)' }}>💵 نقدي</span>
+                                  )}
+                                </td>
+                                <td>
+                                  <span className={`amount-${tx.type}`}>
+                                    {tx.type === 'withdrawal' ? '-' : ''}
+                                    {Number(tx.amount).toLocaleString('en-US', { minimumFractionDigits: 2 })} ج.م
+                                  </span>
+                                </td>
+                                <td>
+                                  {tx.notes || '—'}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      )}
                     </div>
-                    <div style={{ background: '#1e293b', padding: '0.75rem', borderRadius: '12px', border: '1px solid #334155' }}>
-                      <div style={{ fontSize: '0.75rem', color: '#94a3b8' }}>الرصيد المتبقي المتوقع</div>
-                      <div style={{ fontSize: '1.2rem', fontWeight: 900, color: (dashboardData.summary.safeBalance - Number(previewingTx.amount)) >= 0 ? '#4ade80' : '#f87171', marginTop: '0.2rem' }}>
-                        {(dashboardData.summary.safeBalance - Number(previewingTx.amount)).toLocaleString('ar-EG', { minimumFractionDigits: 2 })} ج.م
-                      </div>
-                    </div>
                   </div>
-
-                  <div style={{
-                    marginTop: '0.85rem',
-                    padding: '0.65rem 1rem',
-                    borderRadius: '12px',
-                    fontSize: '0.85rem',
-                    fontWeight: 'bold',
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '0.5rem',
-                    background: (dashboardData.summary.safeBalance - Number(previewingTx.amount)) >= 0 ? 'rgba(16,185,129,0.15)' : 'rgba(239,68,68,0.15)',
-                    color: (dashboardData.summary.safeBalance - Number(previewingTx.amount)) >= 0 ? '#4ade80' : '#f87171',
-                    border: `1px solid ${(dashboardData.summary.safeBalance - Number(previewingTx.amount)) >= 0 ? 'rgba(16,185,129,0.3)' : 'rgba(239,68,68,0.3)'}`
-                  }}>
-                    {(dashboardData.summary.safeBalance - Number(previewingTx.amount)) >= 0
-                      ? '🟢 مؤشر السيولة: رصيد الخزينة كافٍ تماماً لإجازة عملية الصرف.'
-                      : `⚠️ تحذير عجز: رصيد الخزينة غير كافٍ ومحتاج تغذية بمبلغ ${Math.abs(dashboardData.summary.safeBalance - Number(previewingTx.amount)).toLocaleString()} ج.م!`}
-                  </div>
-                </div>
-              ) : (
-                <div style={{ background: 'rgba(15, 23, 42, 0.6)', border: '1px solid #334155', borderRadius: '16px', padding: '1.15rem', marginBottom: '1.25rem' }}>
-                  <div style={{ fontSize: '0.9rem', fontWeight: 'bold', color: '#38bdf8', marginBottom: '0.5rem' }}>
-                    🏦 مصدر الصرف: تحويل بنكي ({previewingTx.bank_name || 'حساب بنكي'})
-                  </div>
-                  <div style={{ fontSize: '0.85rem', color: '#cbd5e1' }}>
-                    رقم الحساب الخصم: <strong>{previewingTx.bank_account_number || '—'}</strong>
-                  </div>
-                </div>
-              )}
-
-              {/* Context & Details Grid */}
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '1rem', marginBottom: '1.25rem' }}>
-                <div style={{ background: '#1e293b', padding: '0.9rem', borderRadius: '14px', border: '1px solid #334155' }}>
-                  <div style={{ fontSize: '0.78rem', color: '#94a3b8', marginBottom: '0.2rem' }}>👤 طالب الصرف (المحاسب)</div>
-                  <div style={{ fontSize: '1rem', fontWeight: 'bold', color: '#f8fafc' }}>{previewingTx.creator_name || 'المحاسب'}</div>
-                  <div style={{ fontSize: '0.75rem', color: '#64748b', marginTop: '0.15rem' }}>{new Date(previewingTx.date).toLocaleString('ar-EG')}</div>
-                </div>
-
-                <div style={{ background: '#1e293b', padding: '0.9rem', borderRadius: '14px', border: '1px solid #334155' }}>
-                  <div style={{ fontSize: '0.78rem', color: '#94a3b8', marginBottom: '0.2rem' }}>🏢 الجهة أو الحساب المستلم</div>
-                  <div style={{ fontSize: '1rem', fontWeight: 'bold', color: '#f8fafc' }}>
-                    {previewingTx.rep_name || previewingTx.company_name || (previewingTx.bank_name ? `🏦 ${previewingTx.bank_name}` : 'مصروفات تشغيلية (خزينة مباشرة)')}
-                  </div>
-                  {previewingTx.bank_name && !previewingTx.rep_name && (
-                    <div style={{ fontSize: '0.75rem', color: '#38bdf8', marginTop: '0.15rem' }}>
-                      💳 رقم الحساب: {previewingTx.bank_account_number || '—'}
-                    </div>
-                  )}
-                  {previewingTx.agency_name && <div style={{ fontSize: '0.75rem', color: '#38bdf8', marginTop: '0.15rem' }}>توكيل: {previewingTx.agency_name}</div>}
-                </div>
-
-                <div style={{ background: '#1e293b', padding: '0.9rem', borderRadius: '14px', border: '1px solid #334155' }}>
-                  <div style={{ fontSize: '0.78rem', color: '#94a3b8', marginBottom: '0.2rem' }}>🏷️ بند الصرف المحدد</div>
-                  <div style={{ fontSize: '0.95rem', fontWeight: 'bold', color: (previewingTx.bank_name || previewingTx.bank_id || previewingTx.withdrawal_sub_type === 'bank_deposit') ? '#38bdf8' : '#fb923c' }}>
-                    {(previewingTx.bank_name || previewingTx.bank_id || previewingTx.withdrawal_sub_type === 'bank_deposit') ? '🏦 إيداع وتغذية حساب بنكي (من الخزينة)'
-                      : previewingTx.withdrawal_sub_type === 'car' ? '🚗 مصاريف سيارات'
-                        : previewingTx.withdrawal_sub_type === 'car_gas' ? '⛽ سيارة (جاز)'
-                          : previewingTx.withdrawal_sub_type === 'car_oil' ? '🛢️ سيارة (زيت)'
-                            : previewingTx.withdrawal_sub_type === 'car_other' ? '🔧 سيارة (مصاريف أخرى)'
-                              : previewingTx.withdrawal_sub_type === 'salary' ? '💼 رواتب وأجور'
-                                : previewingTx.withdrawal_sub_type === 'commission' ? '💰 عمولات'
-                                  : previewingTx.withdrawal_sub_type === 'loan' ? '💸 سُلفة موظف'
-                                    : previewingTx.withdrawal_sub_type === 'direct_rent' ? '🏢 إيجار'
-                                      : previewingTx.withdrawal_sub_type === 'direct_operational' ? '🔧 مصاريف تشغيل'
-                                        : previewingTx.withdrawal_sub_type === 'direct_other' ? '📝 عامة أخرى'
-                                          : '📤 مصروفات عامة / نقدية مباشرة'}
-                  </div>
-                </div>
-              </div>
-
-              {/* Car Details if applicable */}
-              {previewingTx.car_plate_number && (
-                <div style={{ background: 'rgba(245,158,11,0.1)', border: '1px solid rgba(245,158,11,0.3)', borderRadius: '14px', padding: '0.9rem', marginBottom: '1.25rem' }}>
-                  <div style={{ fontWeight: 'bold', color: '#fb923c', fontSize: '0.9rem', marginBottom: '0.3rem' }}>🚗 بيانات السيارة المربوطة بالطلب:</div>
-                  <div style={{ display: 'flex', gap: '1.5rem', flexWrap: 'wrap', fontSize: '0.85rem', color: '#f8fafc' }}>
-                    <div>رقم اللوحة: <strong>{previewingTx.car_plate_number}</strong></div>
-                    {previewingTx.car_driver_name && <div>السائق: <strong>{previewingTx.car_driver_name}</strong></div>}
-                    {previewingTx.car_odometer_km && <div>قراءة العداد: <strong>{previewingTx.car_odometer_km} كم</strong></div>}
-                  </div>
-                </div>
-              )}
-
-              {/* Denominations breakdown if present */}
-              {(previewingTx.denom_200 > 0 || previewingTx.denom_100 > 0 || previewingTx.denom_50 > 0 || previewingTx.denom_20 > 0 || previewingTx.denom_10 > 0 || previewingTx.denom_5 > 0 || previewingTx.denom_1 > 0) && (
-                <div style={{ background: '#1e293b', border: '1px solid #334155', borderRadius: '14px', padding: '0.9rem', marginBottom: '1.25rem' }}>
-                  <div style={{ fontSize: '0.85rem', fontWeight: 'bold', color: '#cbd5e1', marginBottom: '0.5rem' }}>🧮 تفكيك الفئات النقدية المطلوبة من الخزينة:</div>
-                  <div style={{ display: 'flex', gap: '0.6rem', flexWrap: 'wrap' }}>
-                    {previewingTx.denom_200 > 0 && <span className="denom-badge">200 × {previewingTx.denom_200}</span>}
-                    {previewingTx.denom_100 > 0 && <span className="denom-badge">100 × {previewingTx.denom_100}</span>}
-                    {previewingTx.denom_50 > 0 && <span className="denom-badge">50 × {previewingTx.denom_50}</span>}
-                    {previewingTx.denom_20 > 0 && <span className="denom-badge">20 × {previewingTx.denom_20}</span>}
-                    {previewingTx.denom_10 > 0 && <span className="denom-badge">10 × {previewingTx.denom_10}</span>}
-                    {previewingTx.denom_5 > 0 && <span className="denom-badge">5 × {previewingTx.denom_5}</span>}
-                    {previewingTx.denom_1 > 0 && <span className="denom-badge">1 × {previewingTx.denom_1}</span>}
-                  </div>
-                </div>
-              )}
-
-              {/* Notes & Receipt */}
-              <div style={{ background: '#1e293b', border: '1px solid #334155', borderRadius: '14px', padding: '0.9rem', marginBottom: '1.5rem' }}>
-                <div style={{ fontSize: '0.85rem', fontWeight: 'bold', color: '#cbd5e1', marginBottom: '0.3rem' }}>📝 ملاحظات المحاسب والبيانات الإضافية:</div>
-                <div style={{ fontSize: '0.9rem', color: '#f8fafc', lineHeight: '1.5' }}>{previewingTx.notes || 'لا توجد ملاحظات مدونة لهذا الطلب.'}</div>
-
-                {previewingTx.receipt_image && (
-                  <div style={{ marginTop: '0.85rem', borderTop: '1px solid #334155', paddingTop: '0.75rem' }}>
-                    <div style={{ fontSize: '0.82rem', fontWeight: 'bold', color: '#a78bfa', marginBottom: '0.4rem' }}>📎 المستند والإيصال المرفق:</div>
-                    <img
-                      src={previewingTx.receipt_image}
-                      alt="إيصال الصرف"
-                      style={{ maxWidth: '100%', maxHeight: '250px', borderRadius: '12px', border: '1px solid #475569', cursor: 'pointer' }}
-                      onClick={() => setActiveImageModal(previewingTx.receipt_image)}
-                    />
+                ) : (
+                  /* ALL AGENCIES TABLE */
+                  <div className="table-container">
+                    {agencies.length === 0 ? (
+                      <div className="no-data-msg">لا يوجد توكيلات مسجلة بالنظام حالياً.</div>
+                    ) : (
+                      <table>
+                        <thead>
+                          <tr>
+                            <th>كود التوكيل</th>
+                            <th>اسم التوكيل</th>
+                            <th>عدد المناديب</th>
+                            <th style={{ backgroundColor: 'rgba(16, 185, 129, 0.05)' }}>💵 رصيد خزينة التوكيل (نقدي)</th>
+                            <th style={{ backgroundColor: 'rgba(124, 58, 237, 0.05)' }}>🏧 رصيد تحويلات الكاش</th>
+                            <th style={{ fontWeight: 'bold' }}>📈 الرصيد الإجمالي للتوكيل</th>
+                            <th>الإجراءات</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {agencies.map((agency) => (
+                            <tr key={agency.id}>
+                              <td><strong>{agency.code}</strong></td>
+                              <td>{agency.name}</td>
+                              <td>{agency.reps_count} مناديب</td>
+                              <td style={{ color: '#10b981', fontWeight: 700, backgroundColor: 'rgba(16, 185, 129, 0.02)' }}>
+                                {Number(agency.cash_balance ?? 0).toLocaleString('en-US', { minimumFractionDigits: 2 })} ج.م
+                              </td>
+                              <td style={{ color: '#a78bfa', fontWeight: 700, backgroundColor: 'rgba(124, 58, 237, 0.02)' }}>
+                                {Number(agency.bank_transfer_deposits ?? 0).toLocaleString('en-US', { minimumFractionDigits: 2 })} ج.م
+                              </td>
+                              <td>
+                                <span style={{ fontWeight: 800, color: Number(agency.balance ?? 0) >= 0 ? 'var(--success)' : 'var(--danger)' }}>
+                                  {Number(agency.balance ?? 0).toLocaleString('en-US', { minimumFractionDigits: 2 })} ج.م
+                                </span>
+                              </td>
+                              <td>
+                                <div style={{ display: 'flex', gap: '0.5rem' }}>
+                                  <button
+                                    className="btn btn-secondary"
+                                    style={{ padding: '0.4rem 0.8rem', fontSize: '0.8rem' }}
+                                    onClick={() => handleViewAgencyLedger(agency.id)}
+                                  >
+                                    📂 كشف حساب
+                                  </button>
+                                  {currentUser.role === 'manager' && (
+                                    <button
+                                      className="btn btn-secondary btn-xs"
+                                      style={{ padding: '0.15rem 0.4rem', fontSize: '0.65rem', backgroundColor: 'var(--danger-bg)', color: 'var(--danger)', borderColor: 'rgba(244, 63, 94, 0.2)' }}
+                                      onClick={() => handleDeleteAgency(agency.id, agency.name)}
+                                    >
+                                      🗑️ حذف
+                                    </button>
+                                  )}
+                                </div>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    )}
                   </div>
                 )}
               </div>
 
-              {/* Decision Action Buttons */}
-              <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap' }}>
-                <button
-                  className="btn btn-primary"
-                  style={{ flex: 2, padding: '0.75rem 1rem', background: 'linear-gradient(135deg, #10b981, #059669)', fontSize: '0.95rem', fontWeight: 'bold', border: 'none', boxShadow: '0 4px 14px rgba(16,185,129,0.3)', cursor: 'pointer' }}
-                  onClick={() => {
-                    const txId = previewingTx.id;
-                    setPreviewingTx(null);
-                    handleApproveTx(txId);
-                  }}
-                >
-                  ✔️ اعتماد وموافقة على الطلب الآن
-                </button>
+              {/* Add Agency Panel */}
+              {currentUser.role === 'manager' && !selectedAgencyLedger && (
+                <div className="panel" style={{ width: '100%', marginTop: '1.5rem' }}>
+                  <div className="panel-header">
+                    <h2 className="panel-title">➕ إضافة توكيل جديد</h2>
+                  </div>
 
-                <button
-                  className="btn btn-secondary"
-                  style={{ flex: 1, padding: '0.75rem 1rem', fontSize: '0.9rem', cursor: 'pointer' }}
-                  onClick={() => {
-                    const targetTx = previewingTx;
-                    setPreviewingTx(null);
-                    setEditingTx({
-                      ...targetTx,
-                      denominations: {
-                        denom_200: targetTx.denom_200 || 0,
-                        denom_100: targetTx.denom_100 || 0,
-                        denom_50: targetTx.denom_50 || 0,
-                        denom_20: targetTx.denom_20 || 0,
-                        denom_10: targetTx.denom_10 || 0,
-                        denom_5: targetTx.denom_5 || 0,
-                        denom_1: targetTx.denom_1 || 0
-                      }
-                    });
-                  }}
-                >
-                  ✏️ تعديل الطلب
-                </button>
+                  {agencyError && <div className="alert alert-error">⚠️ {agencyError}</div>}
+                  {agencySuccess && <div className="alert alert-success">✔️ {agencySuccess}</div>}
 
-                <button
-                  className="btn btn-secondary"
-                  style={{ flex: 1, padding: '0.75rem 1rem', background: 'rgba(239,68,68,0.15)', color: '#f87171', border: '1px solid rgba(239,68,68,0.3)', fontSize: '0.9rem', fontWeight: 'bold', cursor: 'pointer' }}
-                  onClick={() => {
-                    const txId = previewingTx.id;
-                    setPreviewingTx(null);
-                    handleRejectTx(txId);
-                  }}
-                >
-                  ❌ رفض الطلب
-                </button>
-              </div>
-
+                  <form onSubmit={handleAddAgency} style={{ display: 'grid', gridTemplateColumns: '1fr 1fr auto', gap: '1rem', alignItems: 'end' }}>
+                    <div className="form-group" style={{ marginBottom: 0 }}>
+                      <label>كود التوكيل <span style={{ color: 'var(--danger)' }}>*</span></label>
+                      <input
+                        type="text"
+                        value={newAgency.code}
+                        readOnly
+                        disabled
+                        style={{ background: 'rgba(255,255,255,0.05)', cursor: 'not-allowed' }}
+                      />
+                    </div>
+                    <div className="form-group" style={{ marginBottom: 0 }}>
+                      <label>اسم التوكيل بالكامل <span style={{ color: 'var(--danger)' }}>*</span></label>
+                      <input
+                        type="text"
+                        placeholder="مثال: توكيل الجيزة والفيوم"
+                        value={newAgency.name}
+                        onChange={(e) => setNewAgency({ ...newAgency, name: e.target.value })}
+                        required
+                      />
+                    </div>
+                    <button type="submit" className="btn btn-primary" style={{ height: '42px', padding: '0 2rem' }}>حفظ التوكيل الجديد</button>
+                  </form>
+                </div>
+              )}
             </div>
-          </div>
-      )}
+          )}
+
+          {/* COMPANIES TAB */}
+          {activeTab === 'companies' && (currentUser.role === 'manager' || currentUser.role === 'accountant') && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '2rem', width: '100%' }}>
+
+              {companyError && <div className="alert alert-error">⚠️ {companyError}</div>}
+              {companySuccess && <div className="alert alert-success">✔️ {companySuccess}</div>}
+
+              {selectedCompanyForLedger && companyLedgerData ? (
+                /* INDIVIDUAL COMPANY LEDGER VIEW */
+                <div className="panel">
+                  <div className="panel-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <h2 className="panel-title">🏢 كشف حساب الشركة: {selectedCompanyForLedger.name}</h2>
+                    <button className="btn btn-secondary" onClick={() => { setSelectedCompanyForLedger(null); setCompanyLedgerData(null); localStorage.removeItem('selectedCompanyForLedger'); }}>العودة للقائمة ⬅</button>
+                  </div>
+
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.5rem', background: 'rgba(255,255,255,0.03)', padding: '1rem', borderRadius: '12px', border: '1px solid var(--border-color)' }}>
+                    <div>
+                      <h3 style={{ color: 'var(--primary)', fontWeight: 800 }}>{selectedCompanyForLedger.name}</h3>
+                      <p style={{ color: 'var(--text-secondary)', fontSize: '0.85rem' }}>
+                        كود الشركة: {selectedCompanyForLedger.code}
+                        {selectedCompanyForLedger.bank_account_number && ` | رقم حساب الشركة: ${selectedCompanyForLedger.bank_account_number}`}
+                        {selectedCompanyForLedger.bank_name && ` | بنك الشركة المستلم: ${selectedCompanyForLedger.bank_name}`}
+                      </p>
+                    </div>
+                    <div style={{ padding: '0.75rem 1.25rem', background: 'rgba(6, 182, 212, 0.05)', border: '1px solid rgba(6, 182, 212, 0.2)', borderRadius: '10px', textAlign: 'center' }}>
+                      <span style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', display: 'block', marginBottom: '0.25rem' }}>إجمالي المبالغ المحولة</span>
+                      <strong style={{ fontSize: '1.3rem', color: '#22d3ee' }}>{Number(companyLedgerData.summary.totalTransfers).toLocaleString()} ج.م</strong>
+                    </div>
+                  </div>
+
+                  <div className="table-container">
+                    {companyLedgerData.transactions.length === 0 ? (
+                      <div className="no-data-msg">لم يتم تسجيل أي حوالات صادرة لهذه الشركة بعد.</div>
+                    ) : (
+                      <table className="data-table">
+                        <thead>
+                          <tr>
+                            <th>رقم الحركة</th>
+                            <th>التاريخ</th>
+                            <th>البنك المورَّد منه</th>
+                            <th>المبلغ</th>
+                            <th>الملاحظات</th>
+                            <th>بواسطة</th>
+                            <th>الحالة</th>
+                            <th>الطباعة</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {companyLedgerData.transactions.map((tx) => (
+                            <tr key={tx.id}>
+                              <td>#{String(tx.id).padStart(6, '0')}</td>
+                              <td>{new Date(tx.date).toLocaleDateString('en-US')}</td>
+                              <td>
+                                {tx.bank_name} <span style={{ color: 'var(--text-muted)', fontSize: '0.8rem' }}>({tx.bank_code})</span>
+                              </td>
+                              <td style={{ fontWeight: 'bold', color: 'var(--text-primary)' }}>{Number(tx.amount).toLocaleString()} ج.م</td>
+                              <td>{tx.notes || '—'}</td>
+                              <td>
+                                <span style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>{tx.creator_name || 'System'}</span>
+                              </td>
+                              <td>
+                                <span className="badge badge-deposit">مكتمل</span>
+                              </td>
+                              <td>
+                                <button className="action-icon-btn" title="طباعة الإيصال" onClick={() => handlePrintReceipt(tx)}>
+                                  🖨️
+                                </button>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    )}
+                  </div>
+                </div>
+              ) : (
+                /* COMPANIES DIRECTORY & ADD FORM */
+                <div className="grid-2col">
+                  {/* Companies list */}
+                  <div className="panel">
+                    <div className="panel-header">
+                      <h2 className="panel-title">🏢 دليل الشركات والموردين</h2>
+                    </div>
+
+                    {companies.length === 0 ? (
+                      <div className="no-data-msg">لا يوجد أي شركات مسجلة في النظام حالياً. يمكنك إضافة شركة من النموذج الجانبي.</div>
+                    ) : (
+                      <div className="table-container">
+                        <table className="data-table">
+                          <thead>
+                            <tr>
+                              <th>الكود</th>
+                              <th>اسم الشركة</th>
+                              <th>الحساب البنكي للشركة</th>
+                              <th>إجمالي المحولات</th>
+                              <th>الإجراءات</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {companies.map(company => (
+                              <tr key={company.id}>
+                                <td style={{ fontWeight: 'bold', color: 'var(--primary)' }}>{company.code}</td>
+                                <td>{company.name}</td>
+                                <td>
+                                  {company.bank_account_number ? (
+                                    <div>
+                                      <div>{company.bank_account_number}</div>
+                                      <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>{company.bank_name}</span>
+                                    </div>
+                                  ) : (
+                                    <span style={{ color: 'var(--text-muted)', fontSize: '0.85rem' }}>—</span>
+                                  )}
+                                </td>
+                                <td style={{ fontWeight: 'bold', color: '#22d3ee' }}>{Number(company.total_transfers).toLocaleString()} ج.م</td>
+                                <td>
+                                  <div style={{ display: 'flex', gap: '0.5rem' }}>
+                                    <button className="btn btn-secondary" style={{ padding: '0.3rem 0.6rem', fontSize: '0.8rem' }} onClick={() => loadCompanyLedger(company)}>
+                                      📃 كشف حساب
+                                    </button>
+                                    {currentUser.role === 'manager' && (
+                                      <button className="btn btn-secondary" style={{ padding: '0.3rem 0.6rem', fontSize: '0.8rem', color: 'var(--danger)' }} onClick={() => handleDeleteCompany(company.id)}>
+                                        🗑️ حذف
+                                      </button>
+                                    )}
+                                  </div>
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Add company form */}
+                  <div className="panel">
+                    <div className="panel-header">
+                      <h2 className="panel-title">➕ إضافة شركة جديدة</h2>
+                    </div>
+                    <form onSubmit={handleCreateCompany}>
+                      <div className="form-group" style={{ marginBottom: '1.25rem' }}>
+                        <label>كود الشركة (سيتم توليده تلقائياً إذا ترك فارغاً)</label>
+                        <input
+                          type="text"
+                          placeholder="مثال: COCA, PEPSI (أو اتركه فارغاً للتوليد التلقائي)..."
+                          value={newCompany.code}
+                          onChange={(e) => setNewCompany({ ...newCompany, code: e.target.value.toUpperCase() })}
+                          style={{ marginTop: '0.25rem' }}
+                        />
+                      </div>
+
+                      <div className="form-group" style={{ marginBottom: '1.25rem' }}>
+                        <label>اسم الشركة التجاري <span style={{ color: 'var(--danger)' }}>*</span></label>
+                        <input
+                          type="text"
+                          placeholder="مثال: شركة الأهرم للمشروبات..."
+                          value={newCompany.name}
+                          onChange={(e) => setNewCompany({ ...newCompany, name: e.target.value })}
+                          required
+                          style={{ marginTop: '0.25rem' }}
+                        />
+                      </div>
+
+                      <div className="form-group" style={{ marginBottom: '1.25rem' }}>
+                        <label>رقم الحساب البنكي للشركة (اختياري)</label>
+                        <input
+                          type="text"
+                          placeholder="أدخل رقم الحساب البنكي للشركة المستلمة..."
+                          value={newCompany.bank_account_number}
+                          onChange={(e) => setNewCompany({ ...newCompany, bank_account_number: e.target.value })}
+                          style={{ marginTop: '0.25rem' }}
+                        />
+                      </div>
+
+                      <div className="form-group" style={{ marginBottom: '1.5rem' }}>
+                        <label>اسم بنك الشركة المستلم (اختياري)</label>
+                        <input
+                          type="text"
+                          placeholder="مثال: البنك الأهلي المصري..."
+                          value={newCompany.bank_name}
+                          onChange={(e) => setNewCompany({ ...newCompany, bank_name: e.target.value })}
+                          style={{ marginTop: '0.25rem' }}
+                        />
+                      </div>
+
+                      <button type="submit" className="btn btn-primary" style={{ width: '100%', padding: '0.75rem', fontWeight: 'bold' }}>
+                        💾 حفظ الشركة
+                      </button>
+                    </form>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* BANKS TAB */}
+          {activeTab === 'banks' && (currentUser.role === 'manager' || currentUser.role === 'accountant') && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '2rem', width: '100%' }}>
+
+
+              <div className={currentUser.role === 'manager' ? "grid-2col" : ""} style={{ display: currentUser.role !== 'manager' ? 'block' : undefined }}>
+                {/* Banks list */}
+                <div className="panel">
+                  <div className="panel-header">
+                    <h2 className="panel-title">🏦 دليل الحسابات البنكية</h2>
+                  </div>
+
+                  {selectedBankLedger ? (
+                    /* INDIVIDUAL BANK LEDGER */
+                    <div>
+                      {/* Bank Header Info Banner */}
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.5rem', background: 'rgba(255,255,255,0.03)', padding: '1.2rem', borderRadius: '16px', border: '1px solid var(--border-color)', flexWrap: 'wrap', gap: '1rem' }}>
+                        <div>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', marginBottom: '0.3rem' }}>
+                            <span style={{ fontSize: '1.6rem' }}>🏦</span>
+                            <h3 style={{ color: 'var(--primary)', fontWeight: 800, margin: 0, fontSize: '1.3rem' }}>
+                              {selectedBankLedger.bank.name}
+                            </h3>
+                            {currentUser.role === 'manager' && (
+                              <button
+                                className="btn btn-secondary btn-xs"
+                                style={{ padding: '0.2rem 0.5rem', fontSize: '0.7rem', backgroundColor: 'var(--danger-bg)', color: 'var(--danger)', borderColor: 'rgba(244, 63, 94, 0.2)' }}
+                                onClick={() => handleDeleteBank(selectedBankLedger.bank.id, selectedBankLedger.bank.name)}
+                              >
+                                🗑️ حذف الحساب
+                              </button>
+                            )}
+                          </div>
+                          <p style={{ color: 'var(--text-secondary)', fontSize: '0.85rem', margin: 0 }}>
+                            <strong>كود البنك:</strong> {selectedBankLedger.bank.code} | <strong>رقم الحساب:</strong> <code>{selectedBankLedger.bank.account_number}</code>
+                            {selectedBankLedger.bank.account_name && <span> | <strong>اسم الحساب:</strong> {selectedBankLedger.bank.account_name}</span>}
+                            {selectedBankLedger.bank.branch && <span> | <strong>الفرع:</strong> {selectedBankLedger.bank.branch}</span>}
+                          </p>
+                        </div>
+                        <button
+                          className="btn btn-secondary"
+                          style={{ padding: '0.5rem 1rem', fontSize: '0.85rem', fontWeight: 'bold' }}
+                          onClick={() => { setSelectedBankLedger(null); localStorage.removeItem('selectedBankLedgerId'); }}
+                        >
+                          ⬅️ العودة للقائمة العامة للبنوك
+                        </button>
+                      </div>
+
+                      {/* Summary Metrics Cards */}
+                      <div className="metrics-grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: '1.25rem', marginBottom: '1.5rem' }}>
+                        <div className="metric-card balance" style={{ padding: '1rem 1.25rem' }}>
+                          <span className="metric-title" style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>الرصيد الافتتاحي</span>
+                          <span className="metric-value currency" style={{ fontSize: '1.35rem', fontWeight: 800 }}>
+                            {Number(selectedBankLedger.bank.initial_balance).toLocaleString('en-US', { minimumFractionDigits: 2 })} ج.م
+                          </span>
+                        </div>
+                        <div className="metric-card deposits" style={{ padding: '1rem 1.25rem' }}>
+                          <span className="metric-title" style={{ fontSize: '0.8rem', color: 'var(--success)' }}>📥 إجمالي الإيداعات</span>
+                          <span className="metric-value currency" style={{ fontSize: '1.35rem', color: 'var(--success)', fontWeight: 800 }}>
+                            {Number(selectedBankLedger.summary.totalDeposits).toLocaleString('en-US', { minimumFractionDigits: 2 })} ج.م
+                          </span>
+                        </div>
+                        <div className="metric-card withdrawals" style={{ padding: '1rem 1.25rem' }}>
+                          <span className="metric-title" style={{ fontSize: '0.8rem', color: 'var(--danger)' }}>📤 إجمالي المسحوبات والتحويلات</span>
+                          <span className="metric-value currency" style={{ fontSize: '1.35rem', color: 'var(--danger)', fontWeight: 800 }}>
+                            {Number(selectedBankLedger.summary.totalWithdrawals).toLocaleString('en-US', { minimumFractionDigits: 2 })} ج.م
+                          </span>
+                        </div>
+                        <div className="metric-card balance" style={{ padding: '1rem 1.25rem', background: 'rgba(34, 197, 94, 0.08)', border: '1px solid rgba(34, 197, 94, 0.25)' }}>
+                          <span className="metric-title" style={{ fontSize: '0.8rem', color: 'var(--success)', fontWeight: 'bold' }}>💰 الرصيد البنكي الحالي</span>
+                          <span className="metric-value currency" style={{ fontSize: '1.35rem', color: 'var(--success)', fontWeight: 900 }}>
+                            {Number(selectedBankLedger.summary.balance).toLocaleString('en-US', { minimumFractionDigits: 2 })} ج.م
+                          </span>
+                        </div>
+                      </div>
+
+                      {/* Filter Controls Bar */}
+                      <form className="filter-bar" onSubmit={(e) => e.preventDefault()} style={{ marginBottom: '1.25rem' }}>
+                        <div className="form-group" style={{ minWidth: '170px' }}>
+                          <label style={{ fontSize: '0.8rem', fontWeight: 'bold' }}>نوع المعاملة</label>
+                          <select
+                            value={bankLedgerFilters.type}
+                            onChange={(e) => setBankLedgerFilters({ ...bankLedgerFilters, type: e.target.value })}
+                            style={{ fontSize: '0.85rem' }}
+                          >
+                            <option value="">كل أنواع الحركات</option>
+                            <option value="company_transfer">🏢 تحويلات الشركات فقط</option>
+                            <option value="deposit">📥 التوريدات والإيداعات البنكية</option>
+                            <option value="withdrawal">📤 المصروفات والسحوبات</option>
+                            <option value="bank_transfer">🏦 التحويلات بين البنوك</option>
+                          </select>
+                        </div>
+
+                        <div className="form-group" style={{ minWidth: '140px' }}>
+                          <label style={{ fontSize: '0.8rem', fontWeight: 'bold' }}>من تاريخ</label>
+                          <input
+                            type="date"
+                            value={bankLedgerFilters.startDate}
+                            onChange={(e) => setBankLedgerFilters({ ...bankLedgerFilters, startDate: e.target.value })}
+                            style={{ fontSize: '0.85rem' }}
+                          />
+                        </div>
+
+                        <div className="form-group" style={{ minWidth: '140px' }}>
+                          <label style={{ fontSize: '0.8rem', fontWeight: 'bold' }}>إلى تاريخ</label>
+                          <input
+                            type="date"
+                            value={bankLedgerFilters.endDate}
+                            onChange={(e) => setBankLedgerFilters({ ...bankLedgerFilters, endDate: e.target.value })}
+                            style={{ fontSize: '0.85rem' }}
+                          />
+                        </div>
+
+                        <div className="form-group" style={{ flex: 1, minWidth: '200px' }}>
+                          <label style={{ fontSize: '0.8rem', fontWeight: 'bold' }}>بحث سريع (الشركة / المندوب / البيان)</label>
+                          <input
+                            type="text"
+                            placeholder="ابحث بالاسم، كود العملية، البيان، الشركة..."
+                            value={bankLedgerFilters.search}
+                            onChange={(e) => setBankLedgerFilters({ ...bankLedgerFilters, search: e.target.value })}
+                            style={{ fontSize: '0.85rem' }}
+                          />
+                        </div>
+
+                        <div style={{ display: 'flex', gap: '0.5rem', alignSelf: 'flex-end' }}>
+                          <button
+                            type="button"
+                            className="btn btn-secondary"
+                            onClick={() => setBankLedgerFilters({ type: '', startDate: '', endDate: '', search: '' })}
+                            style={{ padding: '0.45rem 0.85rem', fontSize: '0.8rem' }}
+                          >
+                            إعادة تعيين 🔄
+                          </button>
+                        </div>
+                      </form>
+
+                      {/* Filtered Transactions List */}
+                      {(() => {
+                        const currentBankId = Number(selectedBankLedger.bank.id);
+
+                        // Filter logic
+                        const filteredTxs = selectedBankLedger.transactions.filter((tx) => {
+                          // Type filter
+                          if (bankLedgerFilters.type && tx.type !== bankLedgerFilters.type) {
+                            return false;
+                          }
+
+                          // Date range filter
+                          if (bankLedgerFilters.startDate) {
+                            const txDateStr = new Date(tx.date).toISOString().split('T')[0];
+                            if (txDateStr < bankLedgerFilters.startDate) return false;
+                          }
+                          if (bankLedgerFilters.endDate) {
+                            const txDateStr = new Date(tx.date).toISOString().split('T')[0];
+                            if (txDateStr > bankLedgerFilters.endDate) return false;
+                          }
+
+                          // Search query
+                          if (bankLedgerFilters.search) {
+                            const q = bankLedgerFilters.search.trim().toLowerCase();
+                            const idMatch = `tx-${String(tx.id).padStart(6, '0')}`.toLowerCase().includes(q) || String(tx.id).includes(q);
+                            const companyMatch = (tx.company_name && tx.company_name.toLowerCase().includes(q)) || (tx.company_code && tx.company_code.toLowerCase().includes(q));
+                            const repMatch = (tx.rep_name && tx.rep_name.toLowerCase().includes(q)) || (tx.rep_code && tx.rep_code.toLowerCase().includes(q));
+                            const bankMatch = (tx.bank_name && tx.bank_name.toLowerCase().includes(q)) || (tx.to_bank_name && tx.to_bank_name.toLowerCase().includes(q));
+                            const notesMatch = tx.notes && tx.notes.toLowerCase().includes(q);
+                            if (!idMatch && !companyMatch && !repMatch && !bankMatch && !notesMatch) {
+                              return false;
+                            }
+                          }
+
+                          return true;
+                        });
+
+                        if (filteredTxs.length === 0) {
+                          return (
+                            <div className="no-data-msg" style={{ padding: '3rem 1rem' }}>
+                              <div style={{ fontSize: '2.5rem', marginBottom: '0.5rem' }}>🔍</div>
+                              <div style={{ fontSize: '1.1rem', fontWeight: 'bold', color: 'var(--text-secondary)' }}>لا توجد أي معاملات مطابقة لفلاتر البحث المحددة.</div>
+                              <div style={{ fontSize: '0.85rem', color: 'var(--text-muted)', marginTop: '0.25rem' }}>جرب تغيير نوع العملية أو مسح فلاتر البحث.</div>
+                            </div>
+                          );
+                        }
+
+                        return (
+                          <div className="table-container">
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0.75rem 1rem', background: 'rgba(255,255,255,0.02)', borderBottom: '1px solid var(--border-color)', fontSize: '0.85rem', flexWrap: 'wrap', gap: '0.5rem' }}>
+                              <div>
+                                عرض <strong>{filteredTxs.length}</strong> معاملة من أصل {selectedBankLedger.transactions.length}
+                              </div>
+                              {bankLedgerFilters.type === 'company_transfer' && (
+                                <span className="badge" style={{ background: 'rgba(6,182,212,0.15)', color: '#22d3ee', border: '1px solid rgba(6,182,212,0.25)', fontWeight: 'bold' }}>
+                                  🏢 إجمالي تحويلات الشركات المفلترة: {filteredTxs.reduce((sum, t) => sum + Number(t.amount || 0), 0).toLocaleString('en-US', { minimumFractionDigits: 2 })} ج.م
+                                </span>
+                              )}
+                            </div>
+
+                            <table>
+                              <thead>
+                                <tr>
+                                  <th>رقم الإيصال والتاريخ</th>
+                                  <th>نوع العملية</th>
+                                  <th>الجهة المعنية (الشركة / المندوب / البنك)</th>
+                                  <th>أثر الرصيد البنكي</th>
+                                  <th>المبلغ</th>
+                                  <th>ملاحظات والإيصال المرفق</th>
+                                  <th>بواسطة والحالة</th>
+                                </tr>
+                              </thead>
+                              <tbody>
+                                {filteredTxs.map((tx) => {
+                                  // Determine direction & impact
+                                  let isOutflow = false; // Outflow = deducted from bank (-), Inflow = added to bank (+)
+                                  let impactLabel = '';
+                                  let partyNode = null;
+                                  let typeBadge = null;
+
+                                  if (tx.type === 'company_transfer') {
+                                    isOutflow = true;
+                                    impactLabel = '📉 خصم (تحويل شركة)';
+                                    typeBadge = (
+                                      <span className="badge" style={{ background: 'rgba(6,182,212,0.15)', color: '#22d3ee', border: '1px solid rgba(6,182,212,0.3)', fontWeight: 'bold' }}>
+                                        🏢 تحويل لشركة
+                                      </span>
+                                    );
+                                    partyNode = (
+                                      <div>
+                                        <strong style={{ color: '#22d3ee', fontSize: '0.95rem' }}>🏢 {tx.company_name || 'شركة'}</strong>
+                                        {tx.company_code && <span style={{ fontSize: '0.78rem', color: 'var(--text-muted)', marginRight: '0.3rem' }}>({tx.company_code})</span>}
+                                      </div>
+                                    );
+                                  } else if (tx.type === 'bank_transfer') {
+                                    if (Number(tx.bank_id) === currentBankId) {
+                                      isOutflow = true;
+                                      impactLabel = '📉 خصم (تحويل لبنك آخر)';
+                                      partyNode = <div>🏦 إلى: <strong>{tx.to_bank_name || 'بنك مستلم'}</strong> ({tx.to_bank_code})</div>;
+                                    } else {
+                                      isOutflow = false;
+                                      impactLabel = '📈 إضافة (تحويل من بنك)';
+                                      partyNode = <div>🏦 من: <strong>{tx.bank_name || 'بنك مصدر'}</strong> ({tx.bank_code})</div>;
+                                    }
+                                    typeBadge = (
+                                      <span className="badge" style={{ background: 'rgba(59,130,246,0.15)', color: '#60a5fa', border: '1px solid rgba(59,130,246,0.3)', fontWeight: 'bold' }}>
+                                        🏦 تحويل بنكي
+                                      </span>
+                                    );
+                                  } else if (tx.type === 'withdrawal') {
+                                    if (tx.payment_method === 'bank_transfer') {
+                                      isOutflow = true;
+                                      impactLabel = '📉 خصم (مصروف بنكي)';
+                                    } else {
+                                      isOutflow = false;
+                                      impactLabel = '📈 إضافة (من الخزينة النقدية)';
+                                    }
+                                    const subTypeLabel = tx.withdrawal_sub_type === 'car' ? '🚗 سيارة'
+                                      : tx.withdrawal_sub_type === 'car_gas' ? '⛽ سيارة (جاز)'
+                                        : tx.withdrawal_sub_type === 'car_oil' ? '🛢️ سيارة (زيت)'
+                                          : tx.withdrawal_sub_type === 'salary' ? '💼 راتب'
+                                            : tx.withdrawal_sub_type === 'commission' ? '💰 عمولة'
+                                              : tx.withdrawal_sub_type === 'loan' ? '💸 سلفة'
+                                                : tx.withdrawal_sub_type === 'direct_rent' ? '🏢 إيجار'
+                                                  : tx.withdrawal_sub_type === 'direct_operational' ? '🔧 تشغيل'
+                                                    : tx.withdrawal_sub_type === 'direct_other' ? '📝 عامة أخرى'
+                                                      : '📤 مصروفات سحب';
+                                    typeBadge = (
+                                      <span className="badge badge-withdrawal">
+                                        {subTypeLabel}
+                                      </span>
+                                    );
+                                    partyNode = (
+                                      <div>
+                                        {tx.rep_name ? (
+                                          <span>👤 {tx.rep_name} ({tx.rep_code})</span>
+                                        ) : (
+                                          <span style={{ color: 'var(--text-secondary)' }}>خزينة مباشرة / البنك</span>
+                                        )}
+                                      </div>
+                                    );
+                                  } else if (tx.type === 'deposit') {
+                                    if (tx.payment_method === 'bank_transfer') {
+                                      isOutflow = false;
+                                      impactLabel = (tx.rep_id || tx.rep_name) ? '📈 إضافة (توريد مندوب)' : '📈 إضافة (إيداع بنكي)';
+                                    } else {
+                                      isOutflow = true;
+                                      impactLabel = '📉 خصم (تحويل نقدية للخزينة)';
+                                    }
+                                    typeBadge = (
+                                      <span className="badge badge-deposit">
+                                        📥 توريد إيداع
+                                      </span>
+                                    );
+                                    partyNode = (
+                                      <div>
+                                        {tx.rep_name ? (
+                                          <span>👤 {tx.rep_name} ({tx.rep_code})</span>
+                                        ) : (
+                                          <span>خزينة مباشرة</span>
+                                        )}
+                                      </div>
+                                    );
+                                  }
+
+                                  return (
+                                    <tr key={tx.id} style={{ background: tx.type === 'company_transfer' ? 'rgba(6,182,212,0.02)' : 'transparent' }}>
+                                      <td>
+                                        <div style={{ fontWeight: 'bold', color: 'var(--primary)' }}>TX-{String(tx.id).padStart(6, '0')}</div>
+                                        <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)', marginTop: '0.15rem' }}>
+                                          {new Date(tx.date).toLocaleString('en-US')}
+                                        </div>
+                                      </td>
+                                      <td>{typeBadge}</td>
+                                      <td>{partyNode}</td>
+                                      <td>
+                                        <span style={{
+                                          padding: '0.2rem 0.5rem',
+                                          borderRadius: '6px',
+                                          fontSize: '0.78rem',
+                                          fontWeight: 'bold',
+                                          background: isOutflow ? 'rgba(244, 63, 94, 0.12)' : 'rgba(34, 197, 94, 0.12)',
+                                          color: isOutflow ? '#f43f5e' : '#22c55e',
+                                          border: `1px solid ${isOutflow ? 'rgba(244, 63, 94, 0.25)' : 'rgba(34, 197, 94, 0.25)'}`
+                                        }}>
+                                          {impactLabel}
+                                        </span>
+                                      </td>
+                                      <td>
+                                        <strong style={{ fontSize: '1.05rem', color: isOutflow ? 'var(--danger)' : 'var(--success)' }}>
+                                          {isOutflow ? '-' : '+'}{Number((!isOutflow && tx.type === 'deposit' && tx.net_amount !== null && tx.net_amount !== undefined) ? tx.net_amount : tx.amount).toLocaleString('en-US', { minimumFractionDigits: 2 })} ج.م
+                                        </strong>
+                                        {Number(tx.commission_amount) > 0 && (
+                                          <div style={{ fontSize: '0.75rem', color: '#f59e0b', marginTop: '0.2rem', fontWeight: 600 }}>
+                                            ⚡ عمولة فودافون كاش ({tx.commission_rate || 1}%): -{Number(tx.commission_amount).toLocaleString()} ج.م (المبلغ الأولي: {Number(tx.amount).toLocaleString()} ج.م)
+                                          </div>
+                                        )}
+                                      </td>
+                                      <td style={{ maxWidth: '220px', fontSize: '0.85rem' }}>
+                                        <div>{tx.notes || '—'}</div>
+                                        {tx.receipt_image && (
+                                          <div style={{ marginTop: '0.3rem' }}>
+                                            <a
+                                              href="#"
+                                              onClick={(e) => { e.preventDefault(); setActiveImageModal(tx.receipt_image); }}
+                                              style={{ display: 'inline-flex', alignItems: 'center', gap: '0.2rem', fontSize: '0.78rem', color: '#a78bfa', textDecoration: 'underline', fontWeight: 600 }}
+                                            >
+                                              📎 عرض الإيصال المرفق
+                                            </a>
+                                          </div>
+                                        )}
+                                      </td>
+                                      <td>
+                                        <div style={{ fontSize: '0.82rem', fontWeight: 600 }}>{tx.creator_name || '—'}</div>
+                                        {tx.approver_name && (
+                                          <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: '0.15rem' }}>
+                                            🔑 اعتماد: {tx.approver_name}
+                                          </div>
+                                        )}
+                                        <div style={{ marginTop: '0.25rem' }}>
+                                          {tx.status === 'pending' ? (
+                                            <span style={{ fontSize: '0.72rem', padding: '0.15rem 0.4rem', borderRadius: '4px', background: 'var(--warning-bg)', color: 'var(--warning)', fontWeight: 'bold' }}>⏳ قيد المراجعة</span>
+                                          ) : tx.status === 'approved' ? (
+                                            <span style={{ fontSize: '0.72rem', padding: '0.15rem 0.4rem', borderRadius: '4px', background: 'rgba(124,58,237,0.15)', color: '#c4b5fd', fontWeight: 'bold' }}>✓ معتمد - بانتظار الصرف</span>
+                                          ) : (
+                                            <span style={{ fontSize: '0.72rem', padding: '0.15rem 0.4rem', borderRadius: '4px', background: 'var(--success-bg)', color: 'var(--success)', fontWeight: 'bold' }}>✔️ مكتمل</span>
+                                          )}
+                                        </div>
+                                      </td>
+                                    </tr>
+                                  );
+                                })}
+                              </tbody>
+                            </table>
+                          </div>
+                        );
+                      })()}
+                    </div>
+                  ) : (
+                    /* ALL BANKS TABLE */
+                    <div className="table-container">
+                      {banks.length === 0 ? (
+                        <div className="no-data-msg">لا يوجد حسابات بنكية مسجلة بالنظام حالياً.</div>
+                      ) : (
+                        <table>
+                          <thead>
+                            <tr>
+                              <th>كود البنك</th>
+                              <th>اسم البنك</th>
+                              <th>رقم الحساب</th>
+                              <th>الرصيد الافتتاحي</th>
+                              <th>إجمالي الإيداعات</th>
+                              <th>إجمالي السحوبات</th>
+                              <th>الرصيد الحالي</th>
+                              <th>الإجراءات</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {banks.map((bank) => (
+                              <tr key={bank.id}>
+                                <td><strong>{bank.code}</strong></td>
+                                <td>{bank.name}</td>
+                                <td><code>{bank.account_number}</code></td>
+                                <td>{Number(bank.initial_balance).toLocaleString()} ج.م</td>
+                                <td style={{ color: 'var(--success)', fontWeight: 600 }}>{Number(bank.total_deposits).toLocaleString()} ج.م</td>
+                                <td style={{ color: 'var(--danger)', fontWeight: 600 }}>{Number(bank.total_withdrawals).toLocaleString()} ج.م</td>
+                                <td>
+                                  <span style={{ fontWeight: 800, color: Number(bank.balance) >= 0 ? 'var(--success)' : 'var(--danger)' }}>
+                                    {Number(bank.balance).toLocaleString('en-US', { minimumFractionDigits: 2 })} ج.م
+                                  </span>
+                                </td>
+                                <td>
+                                  <div style={{ display: 'flex', gap: '0.5rem' }}>
+                                    <button
+                                      className="btn btn-secondary"
+                                      style={{ padding: '0.4rem 0.8rem', fontSize: '0.8rem' }}
+                                      onClick={() => handleViewBankLedger(bank.id)}
+                                    >
+                                      📂 كشف حساب
+                                    </button>
+                                    {currentUser.role === 'manager' && (
+                                      <button
+                                        className="btn btn-secondary btn-xs"
+                                        style={{ padding: '0.15rem 0.4rem', fontSize: '0.65rem', backgroundColor: 'var(--danger-bg)', color: 'var(--danger)', borderColor: 'rgba(244, 63, 94, 0.2)' }}
+                                        onClick={() => handleDeleteBank(bank.id, bank.name)}
+                                      >
+                                        🗑️ حذف
+                                      </button>
+                                    )}
+                                  </div>
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                {/* Add Bank Panel */}
+                {currentUser.role === 'manager' && (
+                  <div className="panel">
+                    <div className="panel-header">
+                      <h2 className="panel-title">➕ إضافة حساب بنكي جديد</h2>
+                    </div>
+
+                    {bankError && <div className="alert alert-error">⚠️ {bankError}</div>}
+                    {bankSuccess && <div className="alert alert-success">✔️ {bankSuccess}</div>}
+
+                    <form onSubmit={handleAddBank}>
+                      <div className="form-group" style={{ marginBottom: '1rem' }}>
+                        <label>كود الحساب (مختصر) <span style={{ color: 'var(--danger)' }}>*</span></label>
+                        <input
+                          type="text"
+                          value={newBank.code}
+                          readOnly
+                          disabled
+                          style={{ background: 'rgba(255,255,255,0.05)', cursor: 'not-allowed' }}
+                        />
+                      </div>
+                      <div className="form-group" style={{ marginBottom: '1rem' }}>
+                        <label>اسم البنك <span style={{ color: 'var(--danger)' }}>*</span></label>
+                        <input
+                          type="text"
+                          placeholder="مثال: البنك التجاري الدولي (CIB)"
+                          value={newBank.name}
+                          onChange={(e) => setNewBank({ ...newBank, name: e.target.value })}
+                          required
+                        />
+                      </div>
+                      <div className="form-group" style={{ marginBottom: '1rem' }}>
+                        <label>رقم الحساب <span style={{ color: 'var(--danger)' }}>*</span></label>
+                        <input
+                          type="text"
+                          placeholder="مثال: 100055998877"
+                          value={newBank.account_number}
+                          onChange={(e) => setNewBank({ ...newBank, account_number: e.target.value })}
+                          required
+                        />
+                      </div>
+                      <div className="form-group" style={{ marginBottom: '1rem' }}>
+                        <label>اسم صاحب الحساب <span style={{ color: 'var(--text-muted)' }}>(اختياري)</span></label>
+                        <input
+                          type="text"
+                          placeholder="مثال: شركة النور للتجارة"
+                          value={newBank.account_name}
+                          onChange={(e) => setNewBank({ ...newBank, account_name: e.target.value })}
+                        />
+                      </div>
+                      <div className="form-group" style={{ marginBottom: '1rem' }}>
+                        <label>الفرع <span style={{ color: 'var(--text-muted)' }}>(اختياري)</span></label>
+                        <input
+                          type="text"
+                          placeholder="مثال: فرع الدقي الرئيسي"
+                          value={newBank.branch}
+                          onChange={(e) => setNewBank({ ...newBank, branch: e.target.value })}
+                        />
+                      </div>
+                      <div className="form-group" style={{ marginBottom: '1.5rem' }}>
+                        <label>الرصيد الافتتاحي (ج.م)</label>
+                        <input
+                          type="number"
+                          step="0.01"
+                          placeholder="0.00"
+                          value={newBank.initial_balance}
+                          onChange={(e) => setNewBank({ ...newBank, initial_balance: e.target.value })}
+                        />
+                      </div>
+                      <button type="submit" className="btn btn-primary" style={{ width: '100%' }}>حفظ الحساب الجديد</button>
+                    </form>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+
+
+          {/* DETAILED PREVIEW & INSPECTION OVERLAY MODAL FOR MANAGER */}
+          {previewingTx && (
+            <div style={{
+              position: 'fixed', top: 0, left: 0, right: 0, bottom: 0,
+              background: 'rgba(15, 23, 42, 0.88)', backdropFilter: 'blur(10px)',
+              display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1100,
+              direction: 'rtl', padding: '1.5rem'
+            }}>
+              <div className="panel" style={{ width: '100%', maxWidth: '720px', maxHeight: '92vh', overflowY: 'auto', border: '1px solid rgba(255,255,255,0.15)', boxShadow: '0 25px 60px rgba(0,0,0,0.6)', background: 'linear-gradient(145deg, #1e293b 0%, #0f172a 100%)', borderRadius: '24px', padding: '1.75rem' }}>
+
+                {/* Header */}
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid #334155', paddingBottom: '1rem', marginBottom: '1.25rem' }}>
+                  <div>
+                    <span className="badge badge-withdrawal" style={{ fontSize: '0.8rem', marginBottom: '0.3rem', display: 'inline-block' }}>
+                      💳 إذن طلب صرف معلق
+                    </span>
+                    <h2 style={{ margin: 0, color: '#f8fafc', fontWeight: 900, fontSize: '1.4rem' }}>
+                      طلب رقم: TX-{String(previewingTx.id).padStart(6, '0')}
+                    </h2>
+                  </div>
+                  <button
+                    className="btn btn-secondary"
+                    onClick={() => setPreviewingTx(null)}
+                    style={{ padding: '0.4rem 0.8rem', borderRadius: '10px', fontSize: '0.9rem', cursor: 'pointer' }}
+                  >
+                    ✕ إغلاق
+                  </button>
+                </div>
+                {/* Dual Bank Deposit Transfer Banner if Bank Deposit */}
+                {(previewingTx.bank_name || previewingTx.bank_id || previewingTx.withdrawal_sub_type === 'bank_deposit') && (
+                  <div style={{ background: 'linear-gradient(135deg, rgba(56, 189, 248, 0.15), rgba(14, 165, 233, 0.05))', border: '1px solid #0284c7', borderRadius: '16px', padding: '1.15rem', marginBottom: '1.25rem' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '1.05rem', fontWeight: 900, color: '#38bdf8', marginBottom: '0.5rem' }}>
+                      🏦 تحويل وإيداع مالي من الخزينة لحساب البنك
+                    </div>
+                    <div style={{ fontSize: '0.9rem', color: '#f8fafc', lineHeight: '1.6' }}>
+                      العملية عبارة عن <strong>سحب نقدية من الخزينة الرئيسية</strong> وتحويلها للإيداع في <strong>{previewingTx.bank_name || 'الحساب البنكي'}</strong> {previewingTx.bank_account_number ? `(رقم الحساب: ${previewingTx.bank_account_number})` : ''}.
+                    </div>
+                  </div>
+                )}
+
+                {/* Financial Liquidity & Cover Gauge */}
+                {previewingTx.payment_method !== 'bank_transfer' ? (
+                  <div style={{ background: 'rgba(15, 23, 42, 0.6)', border: '1px solid #334155', borderRadius: '16px', padding: '1.15rem', marginBottom: '1.25rem' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem' }}>
+                      <span style={{ fontWeight: 'bold', fontSize: '0.9rem', color: '#cbd5e1' }}>🏦 تحليل غطاء رصيد الخزينة الحالي:</span>
+                      <span style={{ fontSize: '0.8rem', color: '#94a3b8' }}>صرف نقدي من الخزينة الرئيسية</span>
+                    </div>
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '0.75rem', textAlign: 'center' }}>
+                      <div style={{ background: '#1e293b', padding: '0.75rem', borderRadius: '12px', border: '1px solid #334155' }}>
+                        <div style={{ fontSize: '0.75rem', color: '#94a3b8' }}>رصيد الخزينة الحالي</div>
+                        <div style={{ fontSize: '1.2rem', fontWeight: 900, color: '#38bdf8', marginTop: '0.2rem' }}>
+                          {(dashboardData.summary.safeBalance || 0).toLocaleString('ar-EG', { minimumFractionDigits: 2 })} ج.م
+                        </div>
+                      </div>
+                      <div style={{ background: '#1e293b', padding: '0.75rem', borderRadius: '12px', border: '1px solid #334155' }}>
+                        <div style={{ fontSize: '0.75rem', color: '#94a3b8' }}>المبلغ المطلوب صرفه</div>
+                        <div style={{ fontSize: '1.2rem', fontWeight: 900, color: '#f43f5e', marginTop: '0.2rem' }}>
+                          -{Number(previewingTx.amount).toLocaleString('ar-EG', { minimumFractionDigits: 2 })} ج.م
+                        </div>
+                      </div>
+                      <div style={{ background: '#1e293b', padding: '0.75rem', borderRadius: '12px', border: '1px solid #334155' }}>
+                        <div style={{ fontSize: '0.75rem', color: '#94a3b8' }}>الرصيد المتبقي المتوقع</div>
+                        <div style={{ fontSize: '1.2rem', fontWeight: 900, color: (dashboardData.summary.safeBalance - Number(previewingTx.amount)) >= 0 ? '#4ade80' : '#f87171', marginTop: '0.2rem' }}>
+                          {(dashboardData.summary.safeBalance - Number(previewingTx.amount)).toLocaleString('ar-EG', { minimumFractionDigits: 2 })} ج.م
+                        </div>
+                      </div>
+                    </div>
+
+                    <div style={{
+                      marginTop: '0.85rem',
+                      padding: '0.65rem 1rem',
+                      borderRadius: '12px',
+                      fontSize: '0.85rem',
+                      fontWeight: 'bold',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '0.5rem',
+                      background: (dashboardData.summary.safeBalance - Number(previewingTx.amount)) >= 0 ? 'rgba(16,185,129,0.15)' : 'rgba(239,68,68,0.15)',
+                      color: (dashboardData.summary.safeBalance - Number(previewingTx.amount)) >= 0 ? '#4ade80' : '#f87171',
+                      border: `1px solid ${(dashboardData.summary.safeBalance - Number(previewingTx.amount)) >= 0 ? 'rgba(16,185,129,0.3)' : 'rgba(239,68,68,0.3)'}`
+                    }}>
+                      {(dashboardData.summary.safeBalance - Number(previewingTx.amount)) >= 0
+                        ? '🟢 مؤشر السيولة: رصيد الخزينة كافٍ تماماً لإجازة عملية الصرف.'
+                        : `⚠️ تحذير عجز: رصيد الخزينة غير كافٍ ومحتاج تغذية بمبلغ ${Math.abs(dashboardData.summary.safeBalance - Number(previewingTx.amount)).toLocaleString()} ج.م!`}
+                    </div>
+                  </div>
+                ) : (
+                  <div style={{ background: 'rgba(15, 23, 42, 0.6)', border: '1px solid #334155', borderRadius: '16px', padding: '1.15rem', marginBottom: '1.25rem' }}>
+                    <div style={{ fontSize: '0.9rem', fontWeight: 'bold', color: '#38bdf8', marginBottom: '0.5rem' }}>
+                      🏦 مصدر الصرف: تحويل بنكي ({previewingTx.bank_name || 'حساب بنكي'})
+                    </div>
+                    <div style={{ fontSize: '0.85rem', color: '#cbd5e1' }}>
+                      رقم الحساب الخصم: <strong>{previewingTx.bank_account_number || '—'}</strong>
+                    </div>
+                  </div>
+                )}
+
+                {/* Context & Details Grid */}
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '1rem', marginBottom: '1.25rem' }}>
+                  <div style={{ background: '#1e293b', padding: '0.9rem', borderRadius: '14px', border: '1px solid #334155' }}>
+                    <div style={{ fontSize: '0.78rem', color: '#94a3b8', marginBottom: '0.2rem' }}>👤 طالب الصرف (المحاسب)</div>
+                    <div style={{ fontSize: '1rem', fontWeight: 'bold', color: '#f8fafc' }}>{previewingTx.creator_name || 'المحاسب'}</div>
+                    <div style={{ fontSize: '0.75rem', color: '#64748b', marginTop: '0.15rem' }}>{new Date(previewingTx.date).toLocaleString('ar-EG')}</div>
+                  </div>
+
+                  <div style={{ background: '#1e293b', padding: '0.9rem', borderRadius: '14px', border: '1px solid #334155' }}>
+                    <div style={{ fontSize: '0.78rem', color: '#94a3b8', marginBottom: '0.2rem' }}>🏢 الجهة أو الحساب المستلم</div>
+                    <div style={{ fontSize: '1rem', fontWeight: 'bold', color: '#f8fafc' }}>
+                      {previewingTx.rep_name || previewingTx.company_name || (previewingTx.bank_name ? `🏦 ${previewingTx.bank_name}` : 'مصروفات تشغيلية (خزينة مباشرة)')}
+                    </div>
+                    {previewingTx.bank_name && !previewingTx.rep_name && (
+                      <div style={{ fontSize: '0.75rem', color: '#38bdf8', marginTop: '0.15rem' }}>
+                        💳 رقم الحساب: {previewingTx.bank_account_number || '—'}
+                      </div>
+                    )}
+                    {previewingTx.agency_name && <div style={{ fontSize: '0.75rem', color: '#38bdf8', marginTop: '0.15rem' }}>توكيل: {previewingTx.agency_name}</div>}
+                  </div>
+
+                  <div style={{ background: '#1e293b', padding: '0.9rem', borderRadius: '14px', border: '1px solid #334155' }}>
+                    <div style={{ fontSize: '0.78rem', color: '#94a3b8', marginBottom: '0.2rem' }}>🏷️ بند الصرف المحدد</div>
+                    <div style={{ fontSize: '0.95rem', fontWeight: 'bold', color: (previewingTx.bank_name || previewingTx.bank_id || previewingTx.withdrawal_sub_type === 'bank_deposit') ? '#38bdf8' : '#fb923c' }}>
+                      {(previewingTx.bank_name || previewingTx.bank_id || previewingTx.withdrawal_sub_type === 'bank_deposit') ? '🏦 إيداع وتغذية حساب بنكي (من الخزينة)'
+                        : previewingTx.withdrawal_sub_type === 'car' ? '🚗 مصاريف سيارات'
+                          : previewingTx.withdrawal_sub_type === 'car_gas' ? '⛽ سيارة (جاز)'
+                            : previewingTx.withdrawal_sub_type === 'car_oil' ? '🛢️ سيارة (زيت)'
+                              : previewingTx.withdrawal_sub_type === 'car_other' ? '🔧 سيارة (مصاريف أخرى)'
+                                : previewingTx.withdrawal_sub_type === 'salary' ? '💼 رواتب وأجور'
+                                  : previewingTx.withdrawal_sub_type === 'commission' ? '💰 عمولات'
+                                    : previewingTx.withdrawal_sub_type === 'loan' ? '💸 سُلفة موظف'
+                                      : previewingTx.withdrawal_sub_type === 'direct_rent' ? '🏢 إيجار'
+                                        : previewingTx.withdrawal_sub_type === 'direct_operational' ? '🔧 مصاريف تشغيل'
+                                          : previewingTx.withdrawal_sub_type === 'direct_other' ? '📝 عامة أخرى'
+                                            : '📤 مصروفات عامة / نقدية مباشرة'}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Car Details if applicable */}
+                {previewingTx.car_plate_number && (
+                  <div style={{ background: 'rgba(245,158,11,0.1)', border: '1px solid rgba(245,158,11,0.3)', borderRadius: '14px', padding: '0.9rem', marginBottom: '1.25rem' }}>
+                    <div style={{ fontWeight: 'bold', color: '#fb923c', fontSize: '0.9rem', marginBottom: '0.3rem' }}>🚗 بيانات السيارة المربوطة بالطلب:</div>
+                    <div style={{ display: 'flex', gap: '1.5rem', flexWrap: 'wrap', fontSize: '0.85rem', color: '#f8fafc' }}>
+                      <div>رقم اللوحة: <strong>{previewingTx.car_plate_number}</strong></div>
+                      {previewingTx.car_driver_name && <div>السائق: <strong>{previewingTx.car_driver_name}</strong></div>}
+                      {previewingTx.car_odometer_km && <div>قراءة العداد: <strong>{previewingTx.car_odometer_km} كم</strong></div>}
+                    </div>
+                  </div>
+                )}
+
+                {/* Denominations breakdown if present */}
+                {(previewingTx.denom_200 > 0 || previewingTx.denom_100 > 0 || previewingTx.denom_50 > 0 || previewingTx.denom_20 > 0 || previewingTx.denom_10 > 0 || previewingTx.denom_5 > 0 || previewingTx.denom_1 > 0) && (
+                  <div style={{ background: '#1e293b', border: '1px solid #334155', borderRadius: '14px', padding: '0.9rem', marginBottom: '1.25rem' }}>
+                    <div style={{ fontSize: '0.85rem', fontWeight: 'bold', color: '#cbd5e1', marginBottom: '0.5rem' }}>🧮 تفكيك الفئات النقدية المطلوبة من الخزينة:</div>
+                    <div style={{ display: 'flex', gap: '0.6rem', flexWrap: 'wrap' }}>
+                      {previewingTx.denom_200 > 0 && <span className="denom-badge">200 × {previewingTx.denom_200}</span>}
+                      {previewingTx.denom_100 > 0 && <span className="denom-badge">100 × {previewingTx.denom_100}</span>}
+                      {previewingTx.denom_50 > 0 && <span className="denom-badge">50 × {previewingTx.denom_50}</span>}
+                      {previewingTx.denom_20 > 0 && <span className="denom-badge">20 × {previewingTx.denom_20}</span>}
+                      {previewingTx.denom_10 > 0 && <span className="denom-badge">10 × {previewingTx.denom_10}</span>}
+                      {previewingTx.denom_5 > 0 && <span className="denom-badge">5 × {previewingTx.denom_5}</span>}
+                      {previewingTx.denom_1 > 0 && <span className="denom-badge">1 × {previewingTx.denom_1}</span>}
+                    </div>
+                  </div>
+                )}
+
+                {/* Notes & Receipt */}
+                <div style={{ background: '#1e293b', border: '1px solid #334155', borderRadius: '14px', padding: '0.9rem', marginBottom: '1.5rem' }}>
+                  <div style={{ fontSize: '0.85rem', fontWeight: 'bold', color: '#cbd5e1', marginBottom: '0.3rem' }}>📝 ملاحظات المحاسب والبيانات الإضافية:</div>
+                  <div style={{ fontSize: '0.9rem', color: '#f8fafc', lineHeight: '1.5' }}>{previewingTx.notes || 'لا توجد ملاحظات مدونة لهذا الطلب.'}</div>
+
+                  {previewingTx.receipt_image && (
+                    <div style={{ marginTop: '0.85rem', borderTop: '1px solid #334155', paddingTop: '0.75rem' }}>
+                      <div style={{ fontSize: '0.82rem', fontWeight: 'bold', color: '#a78bfa', marginBottom: '0.4rem' }}>📎 المستند والإيصال المرفق:</div>
+                      <img
+                        src={previewingTx.receipt_image}
+                        alt="إيصال الصرف"
+                        style={{ maxWidth: '100%', maxHeight: '250px', borderRadius: '12px', border: '1px solid #475569', cursor: 'pointer' }}
+                        onClick={() => setActiveImageModal(previewingTx.receipt_image)}
+                      />
+                    </div>
+                  )}
+                </div>
+
+                {/* Decision Action Buttons */}
+                <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap' }}>
+                  <button
+                    className="btn btn-primary"
+                    style={{ flex: 2, padding: '0.75rem 1rem', background: 'linear-gradient(135deg, #10b981, #059669)', fontSize: '0.95rem', fontWeight: 'bold', border: 'none', boxShadow: '0 4px 14px rgba(16,185,129,0.3)', cursor: 'pointer' }}
+                    onClick={() => {
+                      const txId = previewingTx.id;
+                      setPreviewingTx(null);
+                      handleApproveTx(txId);
+                    }}
+                  >
+                    ✔️ اعتماد وموافقة على الطلب الآن
+                  </button>
+
+                  <button
+                    className="btn btn-secondary"
+                    style={{ flex: 1, padding: '0.75rem 1rem', fontSize: '0.9rem', cursor: 'pointer' }}
+                    onClick={() => {
+                      const targetTx = previewingTx;
+                      setPreviewingTx(null);
+                      setEditingTx({
+                        ...targetTx,
+                        denominations: {
+                          denom_200: targetTx.denom_200 || 0,
+                          denom_100: targetTx.denom_100 || 0,
+                          denom_50: targetTx.denom_50 || 0,
+                          denom_20: targetTx.denom_20 || 0,
+                          denom_10: targetTx.denom_10 || 0,
+                          denom_5: targetTx.denom_5 || 0,
+                          denom_1: targetTx.denom_1 || 0
+                        }
+                      });
+                    }}
+                  >
+                    ✏️ تعديل الطلب
+                  </button>
+
+                  <button
+                    className="btn btn-secondary"
+                    style={{ flex: 1, padding: '0.75rem 1rem', background: 'rgba(239,68,68,0.15)', color: '#f87171', border: '1px solid rgba(239,68,68,0.3)', fontSize: '0.9rem', fontWeight: 'bold', cursor: 'pointer' }}
+                    onClick={() => {
+                      const txId = previewingTx.id;
+                      setPreviewingTx(null);
+                      handleRejectTx(txId);
+                    }}
+                  >
+                    ❌ رفض الطلب
+                  </button>
+                </div>
+
+              </div>
+            </div>
+          )}
 
           {/* EDIT TRANSACTION OVERLAY MODAL */}
           {editingTx && (

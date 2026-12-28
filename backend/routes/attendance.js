@@ -7,6 +7,14 @@ const { getPool, sql } = require('../db');
 const STANDARD_WORK_START_HOUR = 8;
 const STANDARD_WORK_START_MINUTE = 0;
 
+// Helper to format local date as YYYY-MM-DD (matching local check_in hours)
+function formatLocalDate(dateObj) {
+  const y = dateObj.getFullYear();
+  const m = String(dateObj.getMonth() + 1).padStart(2, '0');
+  const d = String(dateObj.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
 // Helper to determine status and late minutes based on arrival time
 function calculateAttendanceStatus(checkInDate) {
   const checkIn = new Date(checkInDate);
@@ -52,8 +60,12 @@ router.get('/', async (req, res) => {
       request.input('endDate', sql.VarChar, endDate);
     }
     if (repId) {
+      const parsedRepId = parseInt(repId, 10);
+      if (isNaN(parsedRepId)) {
+        return res.status(400).json({ error: 'معرف الموظف غير صالح' });
+      }
       where += ' AND a.rep_id = @repId ';
-      request.input('repId', sql.Int, parseInt(repId));
+      request.input('repId', sql.Int, parsedRepId);
     }
     if (status && status !== 'جميع الحالات') {
       where += ' AND a.status = @status ';
@@ -65,7 +77,12 @@ router.get('/', async (req, res) => {
         a.id, a.rep_id, a.zk_user_id, a.date, a.check_in, a.status, a.late_minutes, a.device_name, a.notes, a.created_at,
         r.name AS rep_name, r.code AS rep_code, r.type AS rep_type, r.classification AS rep_classification, r.phone AS rep_phone
       FROM attendance_logs a
-      LEFT JOIN representatives r ON a.rep_id = r.id OR a.zk_user_id = r.zk_user_id OR a.zk_user_id = r.code
+      OUTER APPLY (
+        SELECT TOP 1 name, code, type, classification, phone
+        FROM representatives
+        WHERE id = a.rep_id OR zk_user_id = a.zk_user_id OR code = a.zk_user_id
+        ORDER BY CASE WHEN id = a.rep_id THEN 0 ELSE 1 END, id ASC
+      ) r
       ${where}
       ORDER BY a.check_in DESC
     `);
@@ -186,7 +203,7 @@ const handleSyncDevice = async (req, res) => {
         const checkInTime = rec.check_in ? new Date(rec.check_in) : now;
         if (!zkCode || isNaN(checkInTime.getTime())) continue;
 
-        const dateStr = checkInTime.toISOString().slice(0, 10);
+        const dateStr = formatLocalDate(checkInTime);
         const matchedRep = reps.find(r => 
           (r.zk_user_id && String(r.zk_user_id).trim() === zkCode) ||
           (r.code && String(r.code).trim() === zkCode)
@@ -255,7 +272,7 @@ router.post('/import-zk', async (req, res) => {
       const checkInDate = new Date(timeStr);
       if (isNaN(checkInDate.getTime())) continue;
 
-      const dateStr = checkInDate.toISOString().slice(0, 10);
+      const dateStr = formatLocalDate(checkInDate);
 
       // Match rep by zk_user_id or code
       const matchedRep = reps.find(r => 
@@ -303,13 +320,14 @@ router.post('/import-zk', async (req, res) => {
 });
 
 // 5.1 ZKTeco ADMS Cloud Push Protocol Handshake (GET & POST /iclock/cdata)
-router.get('/iclock/cdata', (req, res) => {
+const handleAdmsHandshake = (req, res) => {
   res.send('OK');
-});
+};
 
-router.post('/iclock/cdata', async (req, res) => {
+const handleAdmsPush = async (req, res) => {
   try {
-    const rawBody = typeof req.body === 'string' ? req.body : JSON.stringify(req.body);
+    const rawBody = typeof req.body === 'string' ? req.body : (req.body ? JSON.stringify(req.body) : '');
+    if (!rawBody) return res.send('OK');
     const pool = getPool();
     const repsRes = await pool.request().query('SELECT id, code, name, zk_user_id FROM representatives');
     const reps = repsRes.recordset;
@@ -319,11 +337,13 @@ router.post('/iclock/cdata', async (req, res) => {
       const parts = line.trim().split(/\s+/);
       if (parts.length >= 2) {
         const zkCode = parts[0];
-        const timeStr = `${parts[1]} ${parts[2] || ''}`.trim();
-        const checkInDate = new Date(timeStr);
+        const dateTimePart = parts[1].includes('T') || parts[1].includes(' ')
+          ? parts[1]
+          : (parts[2] && /^\d{2}:\d{2}/.test(parts[2]) ? `${parts[1]} ${parts[2]}` : parts[1]);
+        const checkInDate = new Date(dateTimePart);
 
         if (!isNaN(checkInDate.getTime())) {
-          const dateStr = checkInDate.toISOString().slice(0, 10);
+          const dateStr = formatLocalDate(checkInDate);
           const matchedRep = reps.find(r => 
             (r.zk_user_id && String(r.zk_user_id).trim() === zkCode) ||
             (r.code && String(r.code).trim() === zkCode)
@@ -358,7 +378,10 @@ router.post('/iclock/cdata', async (req, res) => {
     console.error('ADMS push error:', err);
     res.send('OK');
   }
-});
+};
+
+router.get('/iclock/cdata', handleAdmsHandshake);
+router.post('/iclock/cdata', handleAdmsPush);
 
 // 6. POST /api/attendance/manual - Add/Edit manual attendance check-in
 router.post('/manual', async (req, res) => {
@@ -370,11 +393,18 @@ router.post('/manual', async (req, res) => {
   try {
     const pool = getPool();
     const checkInDate = new Date(check_in);
-    const dateStr = checkInDate.toISOString().slice(0, 10);
+    if (isNaN(checkInDate.getTime())) {
+      return res.status(400).json({ error: 'صيغة وقت الحضور غير صحيحة' });
+    }
+    const dateStr = formatLocalDate(checkInDate);
     const { status, lateMinutes } = calculateAttendanceStatus(checkInDate);
 
     let zkCode = zk_user_id || '';
-    let targetRepId = rep_id ? parseInt(rep_id) : null;
+    const parsedRepId = rep_id ? parseInt(rep_id, 10) : null;
+    if (rep_id && isNaN(parsedRepId)) {
+      return res.status(400).json({ error: 'معرف الموظف غير صالح' });
+    }
+    let targetRepId = parsedRepId;
 
     if (targetRepId && !zkCode) {
       const repCheck = await pool.request().input('id', sql.Int, targetRepId).query('SELECT code, zk_user_id FROM representatives WHERE id = @id');
@@ -406,11 +436,14 @@ router.post('/manual', async (req, res) => {
 
 // 7. DELETE /api/attendance/:id - Delete an attendance log
 router.delete('/:id', async (req, res) => {
-  const { id } = req.params;
+  const parsedId = parseInt(req.params.id, 10);
+  if (isNaN(parsedId)) {
+    return res.status(400).json({ error: 'معرف السجل غير صالح' });
+  }
   try {
     const pool = getPool();
     await pool.request()
-      .input('id', sql.Int, parseInt(id))
+      .input('id', sql.Int, parsedId)
       .query('DELETE FROM attendance_logs WHERE id = @id');
     res.json({ success: true, message: 'تم حذف سجل الحضور بنجاح' });
   } catch (error) {
@@ -459,17 +492,24 @@ router.get('/work-zones', async (req, res) => {
 // 9. POST /api/attendance/work-zones - Add new geofence work zone
 router.post('/work-zones', async (req, res) => {
   const { name, latitude, longitude, radius_meters, address_description } = req.body;
-  if (!name || latitude === undefined || longitude === undefined) {
+  if (!name || typeof name !== 'string' || !name.trim() || latitude === undefined || longitude === undefined) {
     return res.status(400).json({ error: 'اسم النطاق وإحداثيات الموقع (Latitude & Longitude) مطلوبة' });
   }
+  const latNum = parseFloat(latitude);
+  const lngNum = parseFloat(longitude);
+  const radNum = parseInt(radius_meters, 10);
+  if (isNaN(latNum) || isNaN(lngNum)) {
+    return res.status(400).json({ error: 'إحداثيات الموقع غير صالحة' });
+  }
+  const safeRadius = (!isNaN(radNum) && radNum > 0) ? radNum : 100;
   try {
     const pool = getPool();
     const result = await pool.request()
       .input('name', sql.NVarChar, name.trim())
-      .input('latitude', sql.Float, parseFloat(latitude))
-      .input('longitude', sql.Float, parseFloat(longitude))
-      .input('radius_meters', sql.Int, parseInt(radius_meters) || 100)
-      .input('address_description', sql.NVarChar, address_description ? address_description.trim() : null)
+      .input('latitude', sql.Float, latNum)
+      .input('longitude', sql.Float, lngNum)
+      .input('radius_meters', sql.Int, safeRadius)
+      .input('address_description', sql.NVarChar, address_description ? String(address_description).trim() : null)
       .query(`
         INSERT INTO work_zones (name, latitude, longitude, radius_meters, address_description, is_active, created_at)
         VALUES (@name, @latitude, @longitude, @radius_meters, @address_description, 1, GETDATE());
@@ -484,10 +524,13 @@ router.post('/work-zones', async (req, res) => {
 
 // 10. DELETE /api/attendance/work-zones/:id - Delete a geofence work zone
 router.delete('/work-zones/:id', async (req, res) => {
-  const { id } = req.params;
+  const parsedId = parseInt(req.params.id, 10);
+  if (isNaN(parsedId)) {
+    return res.status(400).json({ error: 'معرف نطاق العمل غير صالح' });
+  }
   try {
     const pool = getPool();
-    await pool.request().input('id', sql.Int, parseInt(id)).query('DELETE FROM work_zones WHERE id = @id');
+    await pool.request().input('id', sql.Int, parsedId).query('DELETE FROM work_zones WHERE id = @id');
     res.json({ success: true, message: 'تم حذف نطاق العمل الجغرافي بنجاح' });
   } catch (error) {
     console.error('Error deleting work zone:', error);
@@ -497,13 +540,16 @@ router.delete('/work-zones/:id', async (req, res) => {
 
 // 11. GET /api/attendance/my-daily-checkins/:rep_id - Get daily location check-ins for a representative/driver
 router.get('/my-daily-checkins/:rep_id', async (req, res) => {
-  const { rep_id } = req.params;
-  const dateStr = req.query.date || new Date().toISOString().slice(0, 10);
+  const parsedRepId = parseInt(req.params.rep_id, 10);
+  if (isNaN(parsedRepId)) {
+    return res.status(400).json({ error: 'معرف المندوب غير صالح' });
+  }
+  const dateStr = req.query.date || formatLocalDate(new Date());
 
   try {
     const pool = getPool();
     const result = await pool.request()
-      .input('repId', sql.Int, parseInt(rep_id))
+      .input('repId', sql.Int, parsedRepId)
       .input('dateStr', sql.VarChar, dateStr)
       .query(`
         SELECT 
@@ -533,9 +579,16 @@ router.post('/mobile-checkin', async (req, res) => {
     const pool = getPool();
     const userLat = parseFloat(latitude);
     const userLng = parseFloat(longitude);
+    if (isNaN(userLat) || isNaN(userLng)) {
+      return res.status(400).json({ error: 'إحداثيات الموقع الجغرافي غير صالحة' });
+    }
 
     // Get Representative Details & Assigned Work Zone if any
-    let targetRepId = rep_id ? parseInt(rep_id) : null;
+    const parsedRepId = rep_id ? parseInt(rep_id, 10) : null;
+    if (rep_id && isNaN(parsedRepId)) {
+      return res.status(400).json({ error: 'معرف الموظف غير صالح' });
+    }
+    let targetRepId = parsedRepId;
     let zkCode = 'GPS_MOBILE';
     let matchedRep = null;
 
@@ -546,6 +599,8 @@ router.post('/mobile-checkin', async (req, res) => {
       if (repRes.recordset.length > 0) {
         matchedRep = repRes.recordset[0];
         zkCode = matchedRep.zk_user_id || matchedRep.code;
+      } else {
+        targetRepId = null;
       }
     }
 
@@ -566,8 +621,15 @@ router.post('/mobile-checkin', async (req, res) => {
 
     // If specific target work_zone_id was selected by user
     if (work_zone_id) {
+      const parsedZoneId = parseInt(work_zone_id, 10);
+      if (isNaN(parsedZoneId)) {
+        return res.status(400).json({ error: 'معرف نطاق العمل غير صالح' });
+      }
+      if (matchedRep && matchedRep.assigned_work_zone_id && !isMultiLocationAgent && parsedZoneId !== matchedRep.assigned_work_zone_id) {
+        return res.status(403).json({ error: '❌ غير مسموح لك بتسجيل الحضور خارج نطاق العمل المخصص لك' });
+      }
       zonesQuery += ' AND id = @explicitZoneId';
-      reqObj.input('explicitZoneId', sql.Int, parseInt(work_zone_id));
+      reqObj.input('explicitZoneId', sql.Int, parsedZoneId);
     } else if (matchedRep && matchedRep.assigned_work_zone_id && !isMultiLocationAgent) {
       // Single-location fixed employee restricted ONLY to assigned zone
       zonesQuery += ' AND id = @assignedZoneId';
@@ -578,13 +640,19 @@ router.post('/mobile-checkin', async (req, res) => {
     let zones = zonesRes.recordset;
 
     if (zones.length === 0) {
-      // Auto-create default general work zone if database has no zones configured yet
-      const defaultInsert = await pool.request().query(`
-        INSERT INTO work_zones (name, latitude, longitude, radius_meters, address_description, is_active, created_at)
-        VALUES (N'المقر الرئيسي / الموقع العام', 30.0444, 31.2357, 50000, N'موقع عمل عام معتمد', 1, GETDATE());
-        SELECT * FROM work_zones WHERE is_active = 1;
-      `);
-      zones = defaultInsert.recordset;
+      if (work_zone_id) {
+        return res.status(404).json({ error: 'نطاق العمل المحدد غير موجود أو غير نشط' });
+      }
+      // Auto-create default general work zone only if database has no active zones configured yet
+      const anyActive = await pool.request().query('SELECT TOP 1 id FROM work_zones WHERE is_active = 1');
+      if (anyActive.recordset.length === 0) {
+        const defaultInsert = await pool.request().query(`
+          INSERT INTO work_zones (name, latitude, longitude, radius_meters, address_description, is_active, created_at)
+          VALUES (N'المقر الرئيسي / الموقع العام', 30.0444, 31.2357, 50000, N'موقع عمل عام معتمد', 1, GETDATE());
+          SELECT * FROM work_zones WHERE is_active = 1;
+        `);
+        zones = defaultInsert.recordset;
+      }
     }
 
     // Check distance to each zone to find nearest match within radius
@@ -619,7 +687,7 @@ router.post('/mobile-checkin', async (req, res) => {
     }
 
     const checkInDate = new Date();
-    const dateStr = checkInDate.toISOString().slice(0, 10);
+    const dateStr = formatLocalDate(checkInDate);
     const { status, lateMinutes } = calculateAttendanceStatus(checkInDate);
     const deviceName = `📍 بصمة موقع (${matchedZone.name})`;
     const finalNotes = notes ? notes.trim() : `بصمة موثقة على مسافة ${matchedZone.distance} متر من ${matchedZone.name}`;
@@ -656,4 +724,6 @@ router.post('/mobile-checkin', async (req, res) => {
   }
 });
 
+router.handleAdmsHandshake = handleAdmsHandshake;
+router.handleAdmsPush = handleAdmsPush;
 module.exports = router;

@@ -161,7 +161,18 @@ export default function DriverPortal({ user, onLogout }) {
   const [stationName, setStationName] = useState('');
   const [fuelNotes, setFuelNotes] = useState('');
   const [fuelImage, setFuelImage] = useState(null);
+  const [fuelImagePreview, setFuelImagePreview] = useState('');
   const [compressingImage, setCompressingImage] = useState(false);
+
+  useEffect(() => {
+    if (!fuelImage) {
+      setFuelImagePreview('');
+      return;
+    }
+    const objectUrl = URL.createObjectURL(fuelImage);
+    setFuelImagePreview(objectUrl);
+    return () => URL.revokeObjectURL(objectUrl);
+  }, [fuelImage]);
 
   // Multi-location GPS Checkin state
   const [dailyCheckins, setDailyCheckins] = useState([]);
@@ -707,7 +718,7 @@ export default function DriverPortal({ user, onLogout }) {
             </p>
           </div>
           <button 
-            onClick={() => setShowOilModal(true)}
+            onClick={handleOpenOilModal}
             style={{
               padding: '0.65rem 1.25rem',
               background: '#ffffff',
@@ -758,10 +769,10 @@ export default function DriverPortal({ user, onLogout }) {
             </h2>
           </div>
 
-          <div style={{ flex: 1, minWidth: '200px', background: isOilOverdue ? '#fef2f2' : isOilWarning ? '#fffbe6' : '#f0fdf4', padding: '1rem 1.25rem', borderRadius: '16px', border: `1px solid ${isOilOverdue ? '#fca5a5' : isOilWarning ? '#fde047' : '#bbf7d0'}` }}>
-            <span style={{ fontSize: '0.85rem', color: isOilOverdue ? '#dc2626' : isOilWarning ? '#d97706' : '#16a34a', fontWeight: 'bold' }}>🛢️ حالة زيت المحرك</span>
-            <h3 style={{ margin: '0.25rem 0 0 0', color: isOilOverdue ? '#dc2626' : isOilWarning ? '#d97706' : '#16a34a', fontSize: '1.2rem', fontWeight: '900' }}>
-              {isOilOverdue ? `🚨 مستحق الغيار (تجاوز ${Math.abs(remainingOilKm).toLocaleString()} كم)` : isOilWarning ? `🟡 باقي ${remainingOilKm.toLocaleString()} كم` : `🟢 ممتاز (متبقي ${remainingOilKm.toLocaleString()} كم)`}
+          <div style={{ flex: 1, minWidth: '200px', background: isOilOverdue ? '#fef2f2' : isOilWarning ? '#fffbe6' : !hasOilHistory ? '#f8fafc' : '#f0fdf4', padding: '1rem 1.25rem', borderRadius: '16px', border: `1px solid ${isOilOverdue ? '#fca5a5' : isOilWarning ? '#fde047' : !hasOilHistory ? '#cbd5e1' : '#bbf7d0'}` }}>
+            <span style={{ fontSize: '0.85rem', color: isOilOverdue ? '#dc2626' : isOilWarning ? '#d97706' : !hasOilHistory ? '#64748b' : '#16a34a', fontWeight: 'bold' }}>🛢️ حالة زيت المحرك</span>
+            <h3 style={{ margin: '0.25rem 0 0 0', color: isOilOverdue ? '#dc2626' : isOilWarning ? '#d97706' : !hasOilHistory ? '#475569' : '#16a34a', fontSize: '1.2rem', fontWeight: '900' }}>
+              {!hasOilHistory ? 'ℹ️ لم يُسجّل غيار زيت بعد' : isOilOverdue ? `🚨 مستحق الغيار (تجاوز ${Math.abs(remainingOilKm).toLocaleString()} كم)` : isOilWarning ? `🟡 باقي ${remainingOilKm.toLocaleString()} كم` : `🟢 ممتاز (متبقي ${remainingOilKm.toLocaleString()} كم)`}
             </h3>
           </div>
         </div>
@@ -925,11 +936,11 @@ export default function DriverPortal({ user, onLogout }) {
                   )}
                 </div>
 
-                {fuelImage && !compressingImage && (
+                {fuelImage && fuelImagePreview && !compressingImage && (
                   <div style={{ marginTop: '0.75rem', textAlign: 'center' }}>
                     <div style={{ fontSize: '0.75rem', color: '#15803d', fontWeight: 'bold', marginBottom: '0.25rem' }}>📷 معاينة الصورة الملتقطة:</div>
                     <img 
-                      src={URL.createObjectURL(fuelImage)} 
+                      src={fuelImagePreview} 
                       alt="معاينة صورة العداد" 
                       style={{ maxWidth: '100%', maxHeight: '180px', borderRadius: '12px', border: '2px solid #22c55e', boxShadow: '0 4px 12px rgba(0,0,0,0.1)', objectFit: 'cover' }} 
                     />

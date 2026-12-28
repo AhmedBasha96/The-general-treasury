@@ -12,11 +12,25 @@ export default function AttendanceManagement() {
   const [error, setError] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
 
+  const getLocalDateTimeInput = () => {
+    const now = new Date();
+    const offsetMs = now.getTimezoneOffset() * 60000;
+    return new Date(now.getTime() - offsetMs).toISOString().slice(0, 16);
+  };
+
+  const escapeHtml = (val) => String(val ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+
   // Manual Check-in Modal
   const [showManualModal, setShowManualModal] = useState(false);
   const [manualRepId, setManualRepId] = useState('');
-  const [manualCheckIn, setManualCheckIn] = useState(new Date().toISOString().slice(0, 16));
+  const [manualCheckIn, setManualCheckIn] = useState(getLocalDateTimeInput);
   const [manualNotes, setManualNotes] = useState('');
+  const [manualError, setManualError] = useState('');
 
   // Geofence Work Zones State
   const [workZones, setWorkZones] = useState([]);
@@ -217,8 +231,10 @@ export default function AttendanceManagement() {
   // Handle manual attendance submission
   const handleManualSubmit = async (e) => {
     e.preventDefault();
-    if (!manualCheckIn) return setError('وقت الحضور مطلوب');
+    if (loading) return;
+    if (!manualCheckIn) return setManualError('وقت الحضور مطلوب');
     setLoading(true);
+    setManualError('');
     setError('');
 
     try {
@@ -239,10 +255,10 @@ export default function AttendanceManagement() {
         loadAttendance();
         setSuccessMsg('تم تسجيل الحضور اليدوي بنجاح');
       } else {
-        setError(data.error || 'فشل تسجيل الحضور');
+        setManualError(data.error || 'فشل تسجيل الحضور');
       }
     } catch (e) {
-      setError('تعذر الاتصال بالخادم');
+      setManualError('تعذر الاتصال بالخادم');
     } finally {
       setLoading(false);
     }
@@ -250,7 +266,7 @@ export default function AttendanceManagement() {
 
   // Export to Excel
   const handleExportToExcel = () => {
-    if (attendanceLogs.length === 0) return alert('لا توجد سجلات حضور للتصدير');
+    if (filteredLogs.length === 0) return alert('لا توجد سجلات حضور للتصدير');
 
     let tableHTML = `
       <html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel" xmlns="http://www.w3.org/TR/REC-html40">
@@ -294,17 +310,17 @@ export default function AttendanceManagement() {
             </tr>
           </thead>
           <tbody>
-            ${attendanceLogs.map(a => `
+            ${filteredLogs.map(a => `
               <tr>
-                <td>${a.zk_user_id}</td>
-                <td>${a.rep_name || 'غير مسجل'}</td>
+                <td>${escapeHtml(a.zk_user_id)}</td>
+                <td>${escapeHtml(a.rep_name || 'غير مسجل')}</td>
                 <td>${a.rep_classification === 'driver' ? 'سائق' : 'مندوب/موظف'}</td>
-                <td>${a.date}</td>
-                <td>${new Date(a.check_in).toLocaleTimeString('ar-EG')}</td>
+                <td>${escapeHtml(a.date)}</td>
+                <td>${escapeHtml(new Date(a.check_in).toLocaleTimeString('ar-EG'))}</td>
                 <td>${a.late_minutes || 0} دقيقة</td>
                 <td>${a.status === 'present' ? 'حاضر في الموعد' : 'متأخر'}</td>
-                <td>${a.device_name || '—'}</td>
-                <td>${a.notes || '—'}</td>
+                <td>${escapeHtml(a.device_name || '—')}</td>
+                <td>${escapeHtml(a.notes || '—')}</td>
               </tr>
             `).join('')}
           </tbody>
@@ -343,7 +359,7 @@ export default function AttendanceManagement() {
         </head>
         <body>
           <h2>📋 كشف بصمة الحضور المعتمد (ZKTeco Direct Sync)</h2>
-          <p>التاريخ: ${dateFilter || 'كافة السجلات'} | عدد الحركات: ${attendanceLogs.length}</p>
+          <p>التاريخ: ${escapeHtml(dateFilter || 'كافة السجلات')} | عدد الحركات: ${filteredLogs.length}</p>
           <table>
             <thead>
               <tr>
@@ -358,16 +374,16 @@ export default function AttendanceManagement() {
               </tr>
             </thead>
             <tbody>
-              ${attendanceLogs.map(a => `
+              ${filteredLogs.map(a => `
                 <tr>
-                  <td><strong>${a.zk_user_id}</strong></td>
-                  <td>${a.rep_name || '—'}</td>
+                  <td><strong>${escapeHtml(a.zk_user_id)}</strong></td>
+                  <td>${escapeHtml(a.rep_name || '—')}</td>
                   <td>${a.rep_classification === 'driver' ? '🚚 سائق' : '👤 مندوب'}</td>
-                  <td>${a.date}</td>
-                  <td><strong>${new Date(a.check_in).toLocaleTimeString('ar-EG')}</strong></td>
+                  <td>${escapeHtml(a.date)}</td>
+                  <td><strong>${escapeHtml(new Date(a.check_in).toLocaleTimeString('ar-EG'))}</strong></td>
                   <td style="color: ${a.late_minutes > 0 ? '#dc2626' : '#16a34a'};">${a.late_minutes > 0 ? `${a.late_minutes} دقيقة` : 'في الموعد'}</td>
                   <td>${a.status === 'present' ? '🟢 حاضر' : '🟠 متأخر'}</td>
-                  <td>${a.device_name || '—'}</td>
+                  <td>${escapeHtml(a.device_name || '—')}</td>
                 </tr>
               `).join('')}
             </tbody>
@@ -714,8 +730,14 @@ export default function AttendanceManagement() {
           <div style={{ background: 'linear-gradient(145deg, #1e293b 0%, #0f172a 100%)', borderRadius: '24px', maxWidth: '480px', width: '100%', padding: '1.75rem', border: '1px solid rgba(255,255,255,0.12)', boxShadow: '0 25px 50px -12px rgba(0,0,0,0.6)', direction: 'rtl', color: '#f8fafc' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.25rem', borderBottom: '1px solid #334155', paddingBottom: '0.75rem' }}>
               <h3 style={{ margin: 0, fontWeight: '800' }}>➕ تسجيل حضور يدوي (استثنائي)</h3>
-              <button onClick={() => setShowManualModal(false)} style={{ background: 'none', border: 'none', fontSize: '1.5rem', color: '#94a3b8', cursor: 'pointer' }}>✕</button>
+              <button onClick={() => { setShowManualModal(false); setManualError(''); }} style={{ background: 'none', border: 'none', fontSize: '1.5rem', color: '#94a3b8', cursor: 'pointer' }}>✕</button>
             </div>
+
+            {manualError && (
+              <div style={{ background: 'rgba(239,68,68,0.15)', border: '1px solid #ef4444', color: '#fca5a5', padding: '0.6rem 0.9rem', borderRadius: '10px', fontSize: '0.85rem', marginBottom: '0.9rem' }}>
+                ⚠️ {manualError}
+              </div>
+            )}
             
             <form onSubmit={handleManualSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
               <div>
@@ -741,8 +763,10 @@ export default function AttendanceManagement() {
               </div>
 
               <div style={{ display: 'flex', gap: '0.75rem', marginTop: '0.5rem' }}>
-                <button type="submit" className="btn btn-primary" style={{ flex: 1, padding: '0.75rem', fontWeight: 'bold', background: '#2563eb' }}>حفظ تسجيل الحضور</button>
-                <button type="button" className="btn btn-secondary" onClick={() => setShowManualModal(false)} style={{ padding: '0.75rem 1.25rem' }}>إلغاء</button>
+                <button type="submit" disabled={loading} className="btn btn-primary" style={{ flex: 1, padding: '0.75rem', fontWeight: 'bold', background: '#2563eb' }}>
+                  {loading ? 'جاري الحفظ...' : 'حفظ تسجيل الحضور'}
+                </button>
+                <button type="button" className="btn btn-secondary" onClick={() => { setShowManualModal(false); setManualError(''); }} style={{ padding: '0.75rem 1.25rem' }}>إلغاء</button>
               </div>
             </form>
           </div>
@@ -764,13 +788,25 @@ export default function AttendanceManagement() {
               سيقوم النظام بالتحقق التلقائي من موقعك الجغرافي الحالي (GPS) والتأكد أنك متواجد داخل إحدى نطاقات العمل (Zones) المسموحة بالشركة.
             </div>
 
-            <div style={{ marginBottom: '1.25rem' }}>
+            <div style={{ marginBottom: '1rem' }}>
               <label style={{ display: 'block', marginBottom: '0.4rem', fontWeight: 'bold', fontSize: '0.85rem', color: '#cbd5e1' }}>اختر الموظف / المندوب:</label>
               <select className="input-field" style={{ width: '100%', background: '#0f172a', color: '#f8fafc', padding: '0.65rem' }} value={gpsRepId} onChange={(e) => setGpsRepId(e.target.value)}>
                 <option value="">-- اختار الموظف أو المندوب (أو حسابك الحقيقي) --</option>
                 {representatives.map(r => (
                   <option key={r.id} value={r.id}>
                     {r.classification === 'driver' ? '🚚 ' : '👤 '}{r.name} ({r.code})
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div style={{ marginBottom: '1.25rem' }}>
+              <label style={{ display: 'block', marginBottom: '0.4rem', fontWeight: 'bold', fontSize: '0.85rem', color: '#cbd5e1' }}>نطاق العمل (اختياري):</label>
+              <select className="input-field" style={{ width: '100%', background: '#0f172a', color: '#f8fafc', padding: '0.65rem' }} value={gpsZoneId} onChange={(e) => setGpsZoneId(e.target.value)}>
+                <option value="">-- تلقائي (النطاق الأول / المعتمد) --</option>
+                {workZones.map(z => (
+                  <option key={z.id} value={z.id}>
+                    📍 {z.name} ({z.radius_meters} متر)
                   </option>
                 ))}
               </select>
