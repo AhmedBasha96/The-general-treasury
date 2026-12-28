@@ -106,16 +106,32 @@ async function syncOnce() {
     const rawLogs = attRes && Array.isArray(attRes.data) ? attRes.data : [];
     console.log(`[${nowStr}] Read ${rawLogs.length} total log(s) from MB20.`);
 
-    const cutoffMs = LOOKBACK_DAYS > 0 ? Date.now() - LOOKBACK_DAYS * 24 * 60 * 60 * 1000 : 0;
-
-    // Sort chronologically so earliest arrival punch per day is preserved
-    const parsedLogs = rawLogs
+    // Map fields across zkteco-js (user_id, record_time) and node-zklib (deviceUserId, recordTime)
+    const normalizedLogs = rawLogs
       .map((item) => {
-        const zkId = String(item.deviceUserId || item.userId || item.uid || '').trim();
-        const t = item.recordTime ? new Date(item.recordTime) : null;
+        const zkId = String(item.user_id || item.deviceUserId || item.userId || item.uid || '').trim();
+        const rawTime = item.record_time || item.recordTime || item.attTime;
+        const t = rawTime ? new Date(rawTime) : null;
         return { zkId, t };
       })
-      .filter((x) => x.zkId && x.t && !isNaN(x.t.getTime()) && x.t.getTime() >= cutoffMs)
+      .filter((x) => x.zkId && x.t && !isNaN(x.t.getTime()));
+
+    if (rawLogs.length > 0 && normalizedLogs.length === 0) {
+      console.warn(`[${nowStr}] Warning: Could not parse log format. Sample:`, JSON.stringify(rawLogs[0]));
+    }
+
+    // Anchor lookback window to the latest timestamp on the device (safe even if server/device clocks differ)
+    let maxPunchMs = 0;
+    for (const x of normalizedLogs) {
+      if (x.t.getTime() > maxPunchMs) maxPunchMs = x.t.getTime();
+    }
+    const cutoffMs = (LOOKBACK_DAYS > 0 && maxPunchMs > 0)
+      ? maxPunchMs - LOOKBACK_DAYS * 24 * 60 * 60 * 1000
+      : 0;
+
+    // Sort chronologically so earliest arrival punch per day is preserved
+    const parsedLogs = normalizedLogs
+      .filter((x) => x.t.getTime() >= cutoffMs)
       .sort((a, b) => a.t.getTime() - b.t.getTime());
 
     const sentKeys = loadSentKeys();
