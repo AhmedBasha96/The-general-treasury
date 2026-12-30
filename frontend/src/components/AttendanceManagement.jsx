@@ -545,8 +545,8 @@ export default function AttendanceManagement() {
             </thead>
             <tbody>
               ${filteredLogs.map(a => {
-                const totalDelay = (Number(a.late_minutes) || 0) + (Number(a.early_leave_minutes) || 0);
-                return `
+      const totalDelay = (Number(a.late_minutes) || 0) + (Number(a.early_leave_minutes) || 0);
+      return `
                 <tr>
                   <td><strong>${escapeHtml(a.zk_user_id)}</strong></td>
                   <td>${escapeHtml(a.rep_name || '—')}</td>
@@ -559,7 +559,7 @@ export default function AttendanceManagement() {
                   <td>${escapeHtml(a.device_name || '—')}</td>
                 </tr>
               `;
-              }).join('')}
+    }).join('')}
             </tbody>
           </table>
         </body>

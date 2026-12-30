@@ -322,7 +322,7 @@ router.get('/', async (req, res) => {
 
     if (search) {
       const q = search.trim().toLowerCase();
-      records = records.filter(r => 
+      records = records.filter(r =>
         (r.rep_name && r.rep_name.toLowerCase().includes(q)) ||
         (r.rep_code && r.rep_code.toLowerCase().includes(q)) ||
         (r.zk_user_id && r.zk_user_id.toLowerCase().includes(q))
@@ -434,7 +434,7 @@ const handleSyncDevice = async (req, res) => {
         const checkInTime = rec.check_in ? new Date(rec.check_in) : now;
         if (!zkCode || isNaN(checkInTime.getTime())) continue;
 
-        const matchedRep = reps.find(r => 
+        const matchedRep = reps.find(r =>
           (r.zk_user_id && String(r.zk_user_id).trim() === zkCode) ||
           (r.code && String(r.code).trim() === zkCode)
         );
@@ -543,7 +543,7 @@ const handleAdmsPush = async (req, res) => {
         const checkInDate = new Date(dateTimePart);
 
         if (!isNaN(checkInDate.getTime())) {
-          const matchedRep = reps.find(r => 
+          const matchedRep = reps.find(r =>
             (r.zk_user_id && String(r.zk_user_id).trim() === zkCode) ||
             (r.code && String(r.code).trim() === zkCode)
           );
@@ -675,9 +675,9 @@ function calculateDistanceMeters(lat1, lon1, lat2, lon2) {
   const R = 6371000; // Earth radius in meters
   const dLat = (lat2 - lat1) * Math.PI / 180;
   const dLon = (lon2 - lon1) * Math.PI / 180;
-  const a = 
+  const a =
     Math.sin(dLat / 2) * Math.sin(dLat / 2) +
-    Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) * 
+    Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) *
     Math.sin(dLon / 2) * Math.sin(dLon / 2);
   const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
   return Math.round(R * c);
@@ -1040,7 +1040,7 @@ router.post('/link-zk', async (req, res) => {
           .query('UPDATE attendance_logs SET rep_id = NULL WHERE zk_user_id = @zkId');
 
         await transaction.commit();
-        try { await logAuditLog(req, 'فك ربط رقم بصمة موظف', 'attendance', null, { zk_user_id: zkId }); } catch {}
+        try { await logAuditLog(req, 'فك ربط رقم بصمة موظف', 'attendance', null, { zk_user_id: zkId }); } catch { }
         return res.json({ success: true, message: `تم فك ربط رقم البصمة (${zkId}) بنجاح` });
       }
 
@@ -1107,7 +1107,7 @@ router.post('/link-zk', async (req, res) => {
           rep_name: targetRep.name,
           updated_logs: updLogs.rowsAffected?.[0] || 0
         });
-      } catch {}
+      } catch { }
 
       res.json({
         success: true,
@@ -1182,7 +1182,7 @@ router.put('/schedule/:repId', async (req, res) => {
         grace_minutes: parsedGrace,
         recalculated_logs: recalculatedCount
       });
-    } catch {}
+    } catch { }
 
     res.json({
       success: true,
@@ -1293,7 +1293,7 @@ router.post('/shift-hours', async (req, res) => {
           date_filter: date_filter || 'all',
           updated_count: updatedCount
         });
-      } catch {}
+      } catch { }
 
       res.json({
         success: true,
