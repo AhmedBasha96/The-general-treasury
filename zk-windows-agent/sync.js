@@ -104,6 +104,9 @@ async function syncOnce() {
           console.table(users);
           return;
         }
+        try {
+          await postJson(`${VPS_URL}/api/attendance/device-users`, { users });
+        } catch {}
       }
     } catch (userErr) {
       console.warn(`[${nowStr}] Warning: Could not fetch device user list: ${userErr.message}`);

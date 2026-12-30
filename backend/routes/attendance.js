@@ -1,7 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const net = require('net');
-const { getPool, sql } = require('../db');
+const { getPool, logAuditLog, sql } = require('../db');
 
 // Official standard work start time (08:00 AM)
 const STANDARD_WORK_START_HOUR = 8;
@@ -88,14 +88,16 @@ router.get('/', async (req, res) => {
     const result = await request.query(`
       SELECT 
         a.id, a.rep_id, a.zk_user_id, a.date, a.check_in, a.status, a.late_minutes, a.device_name, a.notes, a.created_at,
-        r.name AS rep_name, r.code AS rep_code, r.type AS rep_type, r.classification AS rep_classification, r.phone AS rep_phone
+        r.name AS rep_name, r.code AS rep_code, r.type AS rep_type, r.classification AS rep_classification, r.phone AS rep_phone,
+        du.device_user_name
       FROM attendance_logs a
       OUTER APPLY (
         SELECT TOP 1 name, code, type, classification, phone
         FROM representatives
         WHERE id = a.rep_id OR zk_user_id = a.zk_user_id OR code = a.zk_user_id
-        ORDER BY CASE WHEN id = a.rep_id THEN 0 ELSE 1 END, id ASC
+        ORDER BY CASE WHEN id = a.rep_id THEN 0 WHEN zk_user_id = a.zk_user_id THEN 1 ELSE 2 END, id ASC
       ) r
+      LEFT JOIN zk_device_users du ON du.zk_user_id = a.zk_user_id
       ${where}
       ORDER BY a.check_in DESC
     `);
@@ -287,11 +289,9 @@ router.post('/import-zk', async (req, res) => {
 
       const dateStr = formatLocalDate(checkInDate);
 
-      // Match rep by zk_user_id or code
-      const matchedRep = reps.find(r => 
-        (r.zk_user_id && String(r.zk_user_id).trim() === zkCode) ||
-        (r.code && String(r.code).trim() === zkCode)
-      );
+      // Match rep by explicit zk_user_id first, then fallback to code
+      const matchedRep = reps.find(r => r.zk_user_id && String(r.zk_user_id).trim() === zkCode)
+        || reps.find(r => r.code && String(r.code).trim() === zkCode);
 
       const repId = matchedRep ? matchedRep.id : null;
 
@@ -739,4 +739,192 @@ router.post('/mobile-checkin', async (req, res) => {
 
 router.handleAdmsHandshake = handleAdmsHandshake;
 router.handleAdmsPush = handleAdmsPush;
+
+// 13. POST /api/attendance/device-users - Store read-only directory of users from ZKTeco device
+router.post('/device-users', async (req, res) => {
+  const { users } = req.body;
+  if (!Array.isArray(users)) {
+    return res.status(400).json({ error: 'قائمة مستخدمي جهاز البصمة مطلوبة' });
+  }
+  try {
+    const pool = getPool();
+    let count = 0;
+    for (const u of users) {
+      const zkId = String(u.zk_user_id || u.userId || u.uid || '').trim();
+      if (!zkId) continue;
+      const devName = u.name ? String(u.name).trim() : null;
+      await pool.request()
+        .input('zkId', sql.VarChar(50), zkId)
+        .input('devName', sql.NVarChar(255), devName)
+        .query(`
+          IF EXISTS (SELECT 1 FROM zk_device_users WHERE zk_user_id = @zkId)
+            UPDATE zk_device_users SET device_user_name = COALESCE(@devName, device_user_name), updated_at = GETDATE() WHERE zk_user_id = @zkId;
+          ELSE
+            INSERT INTO zk_device_users (zk_user_id, device_user_name, updated_at) VALUES (@zkId, @devName, GETDATE());
+        `);
+      count++;
+    }
+    res.json({ success: true, count });
+  } catch (error) {
+    console.error('Error saving device users:', error);
+    res.status(500).json({ error: 'فشل حفظ قائمة مستخدمي جهاز البصمة' });
+  }
+});
+
+// 14. GET /api/attendance/zk-mapping - List all ZK fingerprint IDs and their mapped employees
+router.get('/zk-mapping', async (req, res) => {
+  try {
+    const pool = getPool();
+    const result = await pool.request().query(`
+      WITH AllZkIds AS (
+        SELECT zk_user_id FROM zk_device_users
+        UNION
+        SELECT DISTINCT zk_user_id FROM attendance_logs WHERE zk_user_id IS NOT NULL AND zk_user_id NOT IN ('MANUAL', 'GPS_MOBILE', '')
+        UNION
+        SELECT DISTINCT zk_user_id FROM representatives WHERE zk_user_id IS NOT NULL AND zk_user_id <> ''
+      )
+      SELECT
+        z.zk_user_id,
+        du.device_user_name,
+        r.id AS rep_id,
+        r.name AS rep_name,
+        r.code AS rep_code,
+        r.classification AS rep_classification,
+        CASE
+          WHEN r.id IS NOT NULL AND r.zk_user_id = z.zk_user_id THEN 'zk_user_id'
+          WHEN r.id IS NOT NULL THEN 'code'
+          ELSE NULL
+        END AS linked_by,
+        (SELECT COUNT(*) FROM attendance_logs al WHERE al.zk_user_id = z.zk_user_id) AS logs_count,
+        (SELECT MAX(al.check_in) FROM attendance_logs al WHERE al.zk_user_id = z.zk_user_id) AS last_check_in
+      FROM AllZkIds z
+      LEFT JOIN zk_device_users du ON du.zk_user_id = z.zk_user_id
+      OUTER APPLY (
+        SELECT TOP 1 id, name, code, classification, zk_user_id
+        FROM representatives
+        WHERE zk_user_id = z.zk_user_id OR code = z.zk_user_id
+        ORDER BY CASE WHEN zk_user_id = z.zk_user_id THEN 0 ELSE 1 END, id ASC
+      ) r
+      ORDER BY
+        CASE WHEN r.id IS NULL THEN 0 ELSE 1 END,
+        TRY_CAST(z.zk_user_id AS INT),
+        z.zk_user_id
+    `);
+    res.json(result.recordset);
+  } catch (error) {
+    console.error('Error fetching ZK mapping:', error);
+    res.status(500).json({ error: 'فشل جلب خريطة ربط البصمة بالموظفين' });
+  }
+});
+
+// 15. POST /api/attendance/link-zk - Link a ZK fingerprint ID to a specific employee/representative
+router.post('/link-zk', async (req, res) => {
+  const { zk_user_id, rep_id, force } = req.body;
+  const zkId = String(zk_user_id || '').trim();
+  if (!zkId) {
+    return res.status(400).json({ error: 'رقم البصمة (ZK ID) مطلوب' });
+  }
+
+  const isUnlink = rep_id === null || rep_id === '' || rep_id === undefined;
+  const parsedRepId = isUnlink ? null : parseInt(rep_id, 10);
+  if (!isUnlink && isNaN(parsedRepId)) {
+    return res.status(400).json({ error: 'معرف الموظف غير صالح' });
+  }
+
+  try {
+    const pool = getPool();
+    const transaction = new sql.Transaction(pool);
+    await transaction.begin();
+
+    try {
+      if (isUnlink) {
+        await transaction.request()
+          .input('zkId', sql.VarChar(50), zkId)
+          .query('UPDATE representatives SET zk_user_id = NULL WHERE zk_user_id = @zkId');
+
+        await transaction.request()
+          .input('zkId', sql.VarChar(50), zkId)
+          .query('UPDATE attendance_logs SET rep_id = NULL WHERE zk_user_id = @zkId');
+
+        await transaction.commit();
+        try { await logAuditLog(req, 'فك ربط رقم بصمة موظف', 'attendance', null, { zk_user_id: zkId }); } catch {}
+        return res.json({ success: true, message: `تم فك ربط رقم البصمة (${zkId}) بنجاح` });
+      }
+
+      const targetRepRes = await transaction.request()
+        .input('repId', sql.Int, parsedRepId)
+        .query('SELECT id, name, code, zk_user_id FROM representatives WHERE id = @repId');
+
+      if (targetRepRes.recordset.length === 0) {
+        await transaction.rollback();
+        return res.status(404).json({ error: 'الموظف المحدد غير موجود' });
+      }
+      const targetRep = targetRepRes.recordset[0];
+
+      // Check if this ZK ID is already linked to another employee
+      const otherRepRes = await transaction.request()
+        .input('zkId', sql.VarChar(50), zkId)
+        .input('repId', sql.Int, parsedRepId)
+        .query('SELECT id, name, code FROM representatives WHERE zk_user_id = @zkId AND id <> @repId');
+
+      if (otherRepRes.recordset.length > 0 && !force) {
+        await transaction.rollback();
+        const other = otherRepRes.recordset[0];
+        return res.status(409).json({
+          conflict: 'zk_taken',
+          error: `رقم البصمة (${zkId}) مربوط حالياً بالموظف "${other.name}" (${other.code}). هل تريد نقل الربط إلى "${targetRep.name}"؟`
+        });
+      }
+
+      // Check if target employee already has a different ZK ID
+      if (targetRep.zk_user_id && String(targetRep.zk_user_id).trim() !== zkId && !force) {
+        await transaction.rollback();
+        return res.status(409).json({
+          conflict: 'rep_has_zk',
+          error: `الموظف "${targetRep.name}" مربوط حالياً برقم بصمة آخر (${targetRep.zk_user_id}). هل تريد استبداله برقم (${zkId})؟`
+        });
+      }
+
+      // Clear previous assignment of this zkId (if force)
+      await transaction.request()
+        .input('zkId', sql.VarChar(50), zkId)
+        .input('repId', sql.Int, parsedRepId)
+        .query('UPDATE representatives SET zk_user_id = NULL WHERE zk_user_id = @zkId AND id <> @repId');
+
+      // Assign zkId to target employee
+      await transaction.request()
+        .input('zkId', sql.VarChar(50), zkId)
+        .input('repId', sql.Int, parsedRepId)
+        .query('UPDATE representatives SET zk_user_id = @zkId WHERE id = @repId');
+
+      // Backfill all attendance logs for this zkId
+      const updLogs = await transaction.request()
+        .input('zkId', sql.VarChar(50), zkId)
+        .input('repId', sql.Int, parsedRepId)
+        .query('UPDATE attendance_logs SET rep_id = @repId WHERE zk_user_id = @zkId');
+
+      await transaction.commit();
+
+      try {
+        await logAuditLog(req, 'ربط رقم بصمة بموظف', 'representative', parsedRepId, {
+          zk_user_id: zkId,
+          rep_name: targetRep.name,
+          updated_logs: updLogs.rowsAffected?.[0] || 0
+        });
+      } catch {}
+
+      res.json({
+        success: true,
+        message: `تم ربط رقم البصمة (${zkId}) بالموظف "${targetRep.name}" وتحديث ${updLogs.rowsAffected?.[0] || 0} سجل حضور بنجاح`
+      });
+    } catch (innerErr) {
+      await transaction.rollback();
+      throw innerErr;
+    }
+  } catch (error) {
+    console.error('Error linking ZK ID:', error);
+    res.status(500).json({ error: 'حدث خطأ أثناء ربط رقم البصمة بالموظف' });
+  }
+});
+
 module.exports = router;

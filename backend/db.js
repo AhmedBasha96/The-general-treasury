@@ -686,6 +686,16 @@ async function createTables() {
           ALTER TABLE attendance_logs ADD checkin_method VARCHAR(50) DEFAULT 'zk_fingerprint';
         END
         
+        -- Create zk_device_users table (أسماء وأكواد الموظفين المسحوبة من جهاز البصمة)
+        IF NOT EXISTS (SELECT * FROM sys.tables WHERE name = 'zk_device_users')
+        BEGIN
+          CREATE TABLE zk_device_users (
+            zk_user_id VARCHAR(50) PRIMARY KEY,
+            device_user_name NVARCHAR(255) NULL,
+            updated_at DATETIME DEFAULT GETDATE()
+          );
+        END
+
         -- Create audit_logs table (سجل حركة ونشاط المستخدمين والتدقيق)
         IF NOT EXISTS (SELECT * FROM sys.tables WHERE name = 'audit_logs')
         BEGIN

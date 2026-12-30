@@ -43,6 +43,98 @@ export default function AttendanceManagement() {
 
   // Live GPS Mobile Check-in State
   const [showGpsCheckinModal, setShowGpsCheckinModal] = useState(false);
+
+  // ZK ID <-> Employee Mapping State
+  const [zkMappings, setZkMappings] = useState([]);
+  const [showMappingModal, setShowMappingModal] = useState(false);
+  const [mappingLoading, setMappingLoading] = useState(false);
+  const [mappingFilter, setMappingFilter] = useState('unmapped'); // 'unmapped' | 'all'
+  const [mappingSearch, setMappingSearch] = useState('');
+  const [mappingSavingId, setMappingSavingId] = useState(null);
+  const [quickLinkTarget, setQuickLinkTarget] = useState(null); // { zk_user_id, device_user_name }
+  const [quickLinkRepId, setQuickLinkRepId] = useState('');
+  const [quickLinkSearch, setQuickLinkSearch] = useState('');
+  const [quickLinkSaving, setQuickLinkSaving] = useState(false);
+  const [quickLinkError, setQuickLinkError] = useState('');
+
+  const loadZkMappings = async () => {
+    setMappingLoading(true);
+    try {
+      const res = await fetch(`/api/attendance/zk-mapping?t=${Date.now()}`);
+      if (res.ok) {
+        setZkMappings(await res.json());
+      }
+    } catch (e) {
+      console.error('Error fetching ZK mappings:', e);
+    } finally {
+      setMappingLoading(false);
+    }
+  };
+
+  const submitZkLink = async (zkUserId, repId, force = false) => {
+    const res = await fetch('/api/attendance/link-zk', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ zk_user_id: zkUserId, rep_id: repId || null, force })
+    });
+    const data = await res.json();
+    if (res.status === 409 && !force) {
+      if (window.confirm(data.error)) {
+        return submitZkLink(zkUserId, repId, true);
+      }
+      return { cancelled: true };
+    }
+    if (!res.ok) {
+      throw new Error(data.error || 'فشل ربط رقم البصمة');
+    }
+    return data;
+  };
+
+  const openQuickLinkModal = (zkUserId, deviceUserName = '') => {
+    setQuickLinkTarget({ zk_user_id: zkUserId, device_user_name: deviceUserName });
+    setQuickLinkRepId('');
+    setQuickLinkSearch('');
+    setQuickLinkError('');
+  };
+
+  const handleQuickLinkSubmit = async (e) => {
+    e.preventDefault();
+    if (!quickLinkTarget || !quickLinkRepId) {
+      return setQuickLinkError('يرجى اختيار الموظف المراد ربطه برقم البصمة');
+    }
+    setQuickLinkSaving(true);
+    setQuickLinkError('');
+    try {
+      const result = await submitZkLink(quickLinkTarget.zk_user_id, quickLinkRepId);
+      if (result.cancelled) return;
+      setSuccessMsg(result.message || 'تم ربط رقم البصمة بالموظف بنجاح');
+      setQuickLinkTarget(null);
+      loadAttendance();
+      loadReps();
+      loadZkMappings();
+    } catch (err) {
+      setQuickLinkError(err.message || 'فشل حفظ الربط');
+    } finally {
+      setQuickLinkSaving(false);
+    }
+  };
+
+  const handleTableMapChange = async (zkUserId, repId) => {
+    setMappingSavingId(zkUserId);
+    setError('');
+    try {
+      const result = await submitZkLink(zkUserId, repId);
+      if (result.cancelled) return;
+      setSuccessMsg(result.message || 'تم تحديث الربط بنجاح');
+      loadAttendance();
+      loadReps();
+      loadZkMappings();
+    } catch (err) {
+      setError(err.message || 'فشل تحديث الربط');
+    } finally {
+      setMappingSavingId(null);
+    }
+  };
   const [gpsRepId, setGpsRepId] = useState('');
   const [gpsLoading, setGpsLoading] = useState(false);
   const [gpsResult, setGpsResult] = useState(null);
@@ -92,6 +184,7 @@ export default function AttendanceManagement() {
     loadAttendance();
     loadReps();
     loadWorkZones();
+    loadZkMappings();
   }, [dateFilter, statusFilter]);
 
   // Fetch current LIVE GPS position from user's device
@@ -522,6 +615,18 @@ export default function AttendanceManagement() {
           </button>
 
           <button 
+            onClick={() => { loadZkMappings(); loadReps(); setShowMappingModal(true); }}
+            style={{ padding: '0.65rem 1.1rem', background: 'linear-gradient(135deg, #f59e0b, #d97706)', color: '#ffffff', border: 'none', borderRadius: '12px', fontSize: '0.88rem', fontWeight: '800', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '0.4rem', boxShadow: '0 4px 14px rgba(245,158,11,0.3)' }}
+          >
+            🔗 ربط أكواد البصمة
+            {zkMappings.filter(m => !m.rep_id).length > 0 && (
+              <span style={{ background: '#0f172a', color: '#fde047', padding: '0.1rem 0.45rem', borderRadius: '999px', fontSize: '0.75rem' }}>
+                {zkMappings.filter(m => !m.rep_id).length}
+              </span>
+            )}
+          </button>
+
+          <button 
             onClick={handleLivePing}
             style={{ padding: '0.65rem 1.1rem', background: '#0284c7', color: '#ffffff', border: 'none', borderRadius: '12px', fontSize: '0.88rem', fontWeight: '800', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '0.4rem', boxShadow: '0 4px 12px rgba(2,132,199,0.25)' }}
           >
@@ -684,7 +789,34 @@ export default function AttendanceManagement() {
                   <tr key={a.id || idx} style={{ borderBottom: '1px solid #334155', background: idx % 2 === 0 ? 'rgba(255,255,255,0.02)' : 'transparent' }}>
                     <td style={{ padding: '0.8rem', textAlign: 'center', fontWeight: 'bold', color: '#60a5fa' }}>{a.zk_user_id}</td>
                     <td style={{ padding: '0.8rem', textAlign: 'right', fontWeight: '700', color: '#f8fafc' }}>
-                      {a.rep_name || 'غير مسجل بقائمة الحسابات'}
+                      {a.rep_name ? (
+                        a.rep_name
+                      ) : (
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+                          <span style={{ color: '#94a3b8' }}>
+                            غير مسجل بقائمة الحسابات
+                            {a.device_user_name ? ` (على البصمة: ${a.device_user_name})` : ''}
+                          </span>
+                          {a.zk_user_id && a.zk_user_id !== 'MANUAL' && a.zk_user_id !== 'GPS_MOBILE' && (
+                            <button
+                              type="button"
+                              onClick={() => openQuickLinkModal(a.zk_user_id, a.device_user_name)}
+                              style={{
+                                padding: '0.25rem 0.65rem',
+                                background: 'rgba(56,189,248,0.18)',
+                                color: '#38bdf8',
+                                border: '1px solid rgba(56,189,248,0.4)',
+                                borderRadius: '8px',
+                                fontSize: '0.78rem',
+                                fontWeight: '800',
+                                cursor: 'pointer'
+                              }}
+                            >
+                              🔗 ربط بموظف
+                            </button>
+                          )}
+                        </div>
+                      )}
                     </td>
                     <td style={{ padding: '0.8rem', textAlign: 'center' }}>
                       <span style={{ padding: '0.2rem 0.6rem', borderRadius: '8px', fontSize: '0.78rem', fontWeight: 'bold', background: a.rep_classification === 'driver' ? 'rgba(245,158,11,0.15)' : 'rgba(59,130,246,0.15)', color: a.rep_classification === 'driver' ? '#fb923c' : '#60a5fa' }}>
@@ -955,6 +1087,213 @@ export default function AttendanceManagement() {
               </div>
             </form>
 
+          </div>
+        </div>
+      )}
+
+      {/* MODAL 3: Quick Link Single ZK ID to Employee */}
+      {quickLinkTarget && (
+        <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(15,23,42,0.85)', backdropFilter: 'blur(8px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1150, padding: '1rem' }}>
+          <div style={{ background: 'linear-gradient(145deg, #1e293b 0%, #0f172a 100%)', borderRadius: '24px', maxWidth: '480px', width: '100%', padding: '1.75rem', border: '1px solid rgba(56,189,248,0.35)', boxShadow: '0 25px 50px -12px rgba(0,0,0,0.65)', direction: 'rtl', color: '#f8fafc' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.1rem', borderBottom: '1px solid #334155', paddingBottom: '0.75rem' }}>
+              <h3 style={{ margin: 0, fontWeight: '800', color: '#38bdf8' }}>🔗 ربط رقم البصمة بالموظف</h3>
+              <button onClick={() => setQuickLinkTarget(null)} style={{ background: 'none', border: 'none', fontSize: '1.4rem', color: '#94a3b8', cursor: 'pointer' }}>✕</button>
+            </div>
+
+            <div style={{ background: 'rgba(56,189,248,0.1)', border: '1px solid rgba(56,189,248,0.25)', borderRadius: '14px', padding: '0.9rem 1rem', marginBottom: '1rem' }}>
+              <div style={{ fontSize: '0.9rem', color: '#cbd5e1' }}>
+                رقم البصمة على الجهاز: <strong style={{ color: '#38bdf8', fontSize: '1.1rem' }}>{quickLinkTarget.zk_user_id}</strong>
+              </div>
+              {quickLinkTarget.device_user_name && (
+                <div style={{ fontSize: '0.85rem', color: '#94a3b8', marginTop: '0.25rem' }}>
+                  الاسم المسجل على جهاز البصمة: <strong style={{ color: '#f8fafc' }}>{quickLinkTarget.device_user_name}</strong>
+                </div>
+              )}
+            </div>
+
+            {quickLinkError && (
+              <div style={{ background: 'rgba(239,68,68,0.15)', border: '1px solid #ef4444', color: '#fca5a5', padding: '0.65rem 0.9rem', borderRadius: '10px', fontSize: '0.85rem', marginBottom: '0.9rem' }}>
+                ⚠️ {quickLinkError}
+              </div>
+            )}
+
+            <form onSubmit={handleQuickLinkSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '0.9rem' }}>
+              <div>
+                <label style={{ display: 'block', marginBottom: '0.35rem', fontSize: '0.85rem', fontWeight: 'bold', color: '#cbd5e1' }}>بحث عن الموظف:</label>
+                <input
+                  type="text"
+                  className="input-field"
+                  style={{ width: '100%', background: '#0f172a', color: '#f8fafc', padding: '0.6rem' }}
+                  placeholder="اكتب اسم الموظف أو الكود لتسهيل الاختيار..."
+                  value={quickLinkSearch}
+                  onChange={(e) => setQuickLinkSearch(e.target.value)}
+                />
+              </div>
+
+              <div>
+                <label style={{ display: 'block', marginBottom: '0.35rem', fontSize: '0.85rem', fontWeight: 'bold', color: '#cbd5e1' }}>اختر الموظف في البرنامج:</label>
+                <select
+                  className="input-field"
+                  style={{ width: '100%', background: '#0f172a', color: '#f8fafc', padding: '0.65rem' }}
+                  value={quickLinkRepId}
+                  onChange={(e) => setQuickLinkRepId(e.target.value)}
+                  required
+                >
+                  <option value="">-- اختر الموظف / المندوب / السائق --</option>
+                  {representatives
+                    .filter(r => {
+                      if (!quickLinkSearch.trim()) return true;
+                      const q = quickLinkSearch.trim().toLowerCase();
+                      return (r.name && r.name.toLowerCase().includes(q)) || (r.code && r.code.toLowerCase().includes(q));
+                    })
+                    .map(r => (
+                      <option key={r.id} value={r.id}>
+                        {r.name} ({r.code}){r.zk_user_id ? ` [مربوط حالياً: ${r.zk_user_id}]` : ''}
+                      </option>
+                    ))}
+                </select>
+              </div>
+
+              <div style={{ display: 'flex', gap: '0.75rem', marginTop: '0.4rem' }}>
+                <button type="submit" disabled={quickLinkSaving} className="btn btn-primary" style={{ flex: 1, padding: '0.75rem', fontWeight: 'bold', background: '#0284c7' }}>
+                  {quickLinkSaving ? '⏳ جاري الحفظ...' : '💾 حفظ الربط وتحديث السجلات'}
+                </button>
+                <button type="button" className="btn btn-secondary" onClick={() => setQuickLinkTarget(null)} style={{ padding: '0.75rem 1.25rem' }}>إلغاء</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL 4: Unified Bulk ZK Mapping Table */}
+      {showMappingModal && (
+        <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(15,23,42,0.85)', backdropFilter: 'blur(8px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1100, padding: '1rem' }}>
+          <div style={{ background: 'linear-gradient(145deg, #1e293b 0%, #0f172a 100%)', borderRadius: '24px', maxWidth: '880px', width: '100%', maxHeight: '90vh', display: 'flex', flexDirection: 'column', padding: '1.75rem', border: '1px solid rgba(245,158,11,0.35)', boxShadow: '0 25px 50px -12px rgba(0,0,0,0.65)', direction: 'rtl', color: '#f8fafc' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem', borderBottom: '1px solid #334155', paddingBottom: '0.75rem' }}>
+              <div>
+                <h3 style={{ margin: 0, fontWeight: '800', color: '#fbbf24' }}>🔗 ربط أكواد جهاز البصمة بالموظفين في البرنامج</h3>
+                <div style={{ fontSize: '0.82rem', color: '#94a3b8', marginTop: '0.2rem' }}>
+                  اختر الموظف المقابل لكل رقم بصمة — يتم الحفظ فوراً وتحديث جميع بصماته بدون تعديل جهاز البصمة نفسه
+                </div>
+              </div>
+              <button onClick={() => setShowMappingModal(false)} style={{ background: 'none', border: 'none', fontSize: '1.4rem', color: '#94a3b8', cursor: 'pointer' }}>✕</button>
+            </div>
+
+            <div style={{ display: 'flex', gap: '0.6rem', flexWrap: 'wrap', marginBottom: '1rem', alignItems: 'center' }}>
+              <button
+                type="button"
+                onClick={() => setMappingFilter('unmapped')}
+                style={{
+                  padding: '0.45rem 0.9rem', borderRadius: '10px', border: 'none', cursor: 'pointer', fontWeight: 'bold', fontSize: '0.85rem',
+                  background: mappingFilter === 'unmapped' ? '#f59e0b' : '#334155',
+                  color: mappingFilter === 'unmapped' ? '#0f172a' : '#cbd5e1'
+                }}
+              >
+                ⏳ غير مربوطين ({zkMappings.filter(m => !m.rep_id).length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setMappingFilter('all')}
+                style={{
+                  padding: '0.45rem 0.9rem', borderRadius: '10px', border: 'none', cursor: 'pointer', fontWeight: 'bold', fontSize: '0.85rem',
+                  background: mappingFilter === 'all' ? '#38bdf8' : '#334155',
+                  color: mappingFilter === 'all' ? '#0f172a' : '#cbd5e1'
+                }}
+              >
+                📋 الكل ({zkMappings.length})
+              </button>
+              <input
+                type="text"
+                className="input-field"
+                placeholder="🔍 ابحث برقم البصمة أو الاسم..."
+                value={mappingSearch}
+                onChange={(e) => setMappingSearch(e.target.value)}
+                style={{ flex: 1, minWidth: '200px', background: '#0f172a', color: '#f8fafc', padding: '0.5rem 0.75rem' }}
+              />
+            </div>
+
+            <div style={{ overflowY: 'auto', flex: 1, borderRadius: '12px', border: '1px solid #334155' }}>
+              {mappingLoading ? (
+                <div style={{ padding: '2.5rem', textAlign: 'center', color: '#94a3b8' }}>جاري تحميل أكواد البصمة... ⏳</div>
+              ) : (() => {
+                const list = zkMappings.filter(m => {
+                  if (mappingFilter === 'unmapped' && m.rep_id) return false;
+                  if (mappingSearch.trim()) {
+                    const q = mappingSearch.trim().toLowerCase();
+                    return (
+                      String(m.zk_user_id).toLowerCase().includes(q) ||
+                      (m.device_user_name && m.device_user_name.toLowerCase().includes(q)) ||
+                      (m.rep_name && m.rep_name.toLowerCase().includes(q))
+                    );
+                  }
+                  return true;
+                });
+
+                if (list.length === 0) {
+                  return (
+                    <div style={{ padding: '2.5rem', textAlign: 'center', color: '#94a3b8' }}>
+                      {mappingFilter === 'unmapped' ? '✅ جميع أرقام البصمة مربوطة بموظفين حالياً!' : 'لا توجد نتائج مطابقة للبحث'}
+                    </div>
+                  );
+                }
+
+                return (
+                  <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.88rem' }}>
+                    <thead>
+                      <tr style={{ background: '#1e293b', color: '#cbd5e1', borderBottom: '1px solid #334155' }}>
+                        <th style={{ padding: '0.75rem', textAlign: 'center' }}>رقم البصمة</th>
+                        <th style={{ padding: '0.75rem', textAlign: 'right' }}>الاسم على جهاز البصمة</th>
+                        <th style={{ padding: '0.75rem', textAlign: 'center' }}>البصمات</th>
+                        <th style={{ padding: '0.75rem', textAlign: 'right' }}>الموظف المقابل في البرنامج</th>
+                        <th style={{ padding: '0.75rem', textAlign: 'center' }}>إجراء</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {list.map(m => (
+                        <tr key={m.zk_user_id} style={{ borderBottom: '1px solid #334155' }}>
+                          <td style={{ padding: '0.65rem', textAlign: 'center', fontWeight: '900', color: '#38bdf8' }}>{m.zk_user_id}</td>
+                          <td style={{ padding: '0.65rem', textAlign: 'right', color: '#e2e8f0' }}>{m.device_user_name || '—'}</td>
+                          <td style={{ padding: '0.65rem', textAlign: 'center', color: '#94a3b8' }}>{m.logs_count || 0}</td>
+                          <td style={{ padding: '0.65rem' }}>
+                            <select
+                              className="input-field"
+                              disabled={mappingSavingId === m.zk_user_id}
+                              value={m.rep_id || ''}
+                              onChange={(e) => handleTableMapChange(m.zk_user_id, e.target.value)}
+                              style={{ width: '100%', background: '#0f172a', color: '#f8fafc', padding: '0.45rem 0.6rem' }}
+                            >
+                              <option value="">-- غير مربوط (اختر موظفاً) --</option>
+                              {representatives.map(r => (
+                                <option key={r.id} value={r.id}>
+                                  {r.name} ({r.code})
+                                </option>
+                              ))}
+                            </select>
+                          </td>
+                          <td style={{ padding: '0.65rem', textAlign: 'center' }}>
+                            {mappingSavingId === m.zk_user_id ? (
+                              <span style={{ color: '#fbbf24', fontSize: '0.8rem' }}>⏳ جاري الحفظ</span>
+                            ) : m.rep_id && m.linked_by === 'zk_user_id' ? (
+                              <button
+                                type="button"
+                                onClick={() => handleTableMapChange(m.zk_user_id, '')}
+                                style={{ background: 'rgba(239,68,68,0.15)', color: '#f87171', border: '1px solid rgba(239,68,68,0.3)', padding: '0.3rem 0.6rem', borderRadius: '8px', fontSize: '0.78rem', cursor: 'pointer', fontWeight: 'bold' }}
+                              >
+                                فك الربط
+                              </button>
+                            ) : (
+                              <span style={{ fontSize: '0.78rem', color: m.rep_id ? '#4ade80' : '#94a3b8' }}>
+                                {m.rep_id ? '✅ مطابق بالكود' : 'بانتظار الربط'}
+                              </span>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                );
+              })()}
+            </div>
           </div>
         </div>
       )}
