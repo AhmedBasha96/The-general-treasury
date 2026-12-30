@@ -659,7 +659,8 @@ router.post('/manual', async (req, res) => {
       }
     }
 
-    const { status, lateMinutes, earlyLeaveMinutes, overtimeMinutes } = calculateScheduleMetrics(checkInDate, checkOutDate, repSchedule);
+    const perms = await getApprovedDayPermissions(pool, targetRepId, dateStr);
+    const { status, lateMinutes, earlyLeaveMinutes, overtimeMinutes } = calculateScheduleMetrics(checkInDate, checkOutDate, repSchedule, perms);
 
     await pool.request()
       .input('rep_id', sql.Int, targetRepId)
@@ -804,7 +805,8 @@ router.get('/my-daily-checkins/:rep_id', async (req, res) => {
       .input('dateStr', sql.VarChar, dateStr)
       .query(`
         SELECT 
-          a.id, a.rep_id, a.check_in, a.status, a.device_name, a.notes, a.latitude, a.longitude, a.work_zone_id, a.checkin_method, a.created_at,
+          a.id, a.rep_id, a.check_in, a.check_out, a.status, a.late_minutes, a.early_leave_minutes, a.overtime_minutes,
+          a.device_name, a.notes, a.latitude, a.longitude, a.work_zone_id, a.checkin_method, a.created_at,
           wz.name AS work_zone_name, wz.address_description AS work_zone_address
         FROM attendance_logs a
         LEFT JOIN work_zones wz ON a.work_zone_id = wz.id
@@ -819,9 +821,9 @@ router.get('/my-daily-checkins/:rep_id', async (req, res) => {
   }
 });
 
-// 12. POST /api/attendance/mobile-checkin - Geofenced Live Mobile Attendance Check-In (Supports Multi-location field reps & drivers)
+// 12. POST /api/attendance/mobile-checkin - Geofenced Live Mobile Attendance Check-In / Check-Out
 router.post('/mobile-checkin', async (req, res) => {
-  const { rep_id, latitude, longitude, work_zone_id, notes } = req.body;
+  const { rep_id, latitude, longitude, work_zone_id, notes, action_type, gps_verified } = req.body;
   if (latitude === undefined || longitude === undefined) {
     return res.status(400).json({ error: 'إحداثيات الموقع الحالي (GPS) مطلوبة لإثبات الحضور الحي' });
   }
@@ -939,9 +941,63 @@ router.post('/mobile-checkin', async (req, res) => {
 
     const checkInDate = new Date();
     const dateStr = formatLocalDate(checkInDate);
-    const { status, lateMinutes } = calculateScheduleMetrics(checkInDate, null, matchedRep);
     const deviceName = `📍 بصمة موقع (${matchedZone.name})`;
-    const finalNotes = notes ? notes.trim() : `بصمة موثقة على مسافة ${matchedZone.distance} متر من ${matchedZone.name}`;
+    const isUnverifiedHttp = gps_verified === false;
+    const baseNote = isUnverifiedHttp
+      ? `تسجيل عبر HTTP بدون تحقق GPS فعلي في ${matchedZone.name}`
+      : `بصمة موثقة على مسافة ${matchedZone.distance} متر من ${matchedZone.name}`;
+    const finalNotes = notes && notes.trim() ? `${notes.trim()} (${baseNote})` : baseNote;
+
+    // Support GPS check-out on today's existing log when requested
+    if (action_type === 'checkout' && targetRepId) {
+      const todayLogRes = await pool.request()
+        .input('repId', sql.Int, targetRepId)
+        .input('dateStr', sql.VarChar, dateStr)
+        .query(`
+          SELECT TOP 1 id, check_in, status
+          FROM attendance_logs
+          WHERE rep_id = @repId AND date = @dateStr AND status IN ('present', 'late')
+          ORDER BY id ASC
+        `);
+
+      if (todayLogRes.recordset.length > 0) {
+        const existingRow = todayLogRes.recordset[0];
+        const perms = await getApprovedDayPermissions(pool, targetRepId, dateStr);
+        const { status, lateMinutes, earlyLeaveMinutes, overtimeMinutes } = calculateScheduleMetrics(
+          existingRow.check_in,
+          checkInDate,
+          matchedRep,
+          perms
+        );
+        await pool.request()
+          .input('id', sql.Int, existingRow.id)
+          .input('check_out', sql.DateTime, checkInDate)
+          .input('status', sql.VarChar, status)
+          .input('late_minutes', sql.Int, lateMinutes)
+          .input('early_leave_minutes', sql.Int, earlyLeaveMinutes)
+          .input('overtime_minutes', sql.Int, overtimeMinutes)
+          .query(`
+            UPDATE attendance_logs
+            SET check_out = @check_out,
+                status = @status,
+                late_minutes = @late_minutes,
+                early_leave_minutes = @early_leave_minutes,
+                overtime_minutes = @overtime_minutes
+            WHERE id = @id
+          `);
+
+        return res.json({
+          success: true,
+          message: `🟢 تم تسجيل بصمة الانصراف بنجاح في موقع (${matchedZone.name}) على مسافة ${matchedZone.distance} متر.`,
+          zoneName: matchedZone.name,
+          distanceMeters: matchedZone.distance,
+          checkOutTime: checkInDate
+        });
+      }
+    }
+
+    const perms = await getApprovedDayPermissions(pool, targetRepId, dateStr);
+    const { status, lateMinutes } = calculateScheduleMetrics(checkInDate, null, matchedRep, perms);
 
     await pool.request()
       .input('rep_id', sql.Int, targetRepId)
@@ -963,9 +1019,12 @@ router.post('/mobile-checkin', async (req, res) => {
 
     res.json({
       success: true,
-      message: `🟢 تم إثبات البصمة والتوقيع الجغرافي بنجاح في موقع (${matchedZone.name}) على مسافة ${matchedZone.distance} متر.`,
+      message: isUnverifiedHttp
+        ? `🟡 تم تسجيل التواجد عبر HTTP في (${matchedZone.name}) — لتفعيل التحقق الفعلي من GPS استخدم رابط HTTPS.`
+        : `🟢 تم إثبات البصمة والتوقيع الجغرافي بنجاح في موقع (${matchedZone.name}) على مسافة ${matchedZone.distance} متر.`,
       zoneName: matchedZone.name,
       distanceMeters: matchedZone.distance,
+      gpsVerified: !isUnverifiedHttp,
       checkInTime: checkInDate
     });
 

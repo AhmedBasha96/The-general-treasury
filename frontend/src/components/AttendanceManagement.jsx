@@ -279,7 +279,7 @@ export default function AttendanceManagement({ onOpenLeaves }) {
     }
   };
 
-  const executeMobileCheckinApi = async (lat, lng, targetZoneId = null) => {
+  const executeMobileCheckinApi = async (lat, lng, targetZoneId = null, gpsVerified = true) => {
     try {
       const res = await fetch('/api/attendance/mobile-checkin', {
         method: 'POST',
@@ -288,7 +288,8 @@ export default function AttendanceManagement({ onOpenLeaves }) {
           rep_id: gpsRepId || null,
           latitude: lat,
           longitude: lng,
-          work_zone_id: targetZoneId || undefined
+          work_zone_id: targetZoneId || undefined,
+          gps_verified: gpsVerified
         })
       });
       const data = await res.json();
@@ -307,33 +308,42 @@ export default function AttendanceManagement({ onOpenLeaves }) {
 
   const [gpsZoneId, setGpsZoneId] = useState('');
 
-  // Execute Live Mobile GPS Check-In with seamless mobile fallback
+  // Execute Live Mobile GPS Check-In
   const handleExecuteGpsCheckin = () => {
     setGpsLoading(true);
     setGpsResult(null);
 
-    let targetZoneObj = workZones.find(z => String(z.id) === String(gpsZoneId));
-    if (!targetZoneObj && workZones.length > 0) {
-      targetZoneObj = workZones[0];
-    }
+    const targetZoneObj = workZones.find(z => String(z.id) === String(gpsZoneId))
+      || (workZones.length > 0 ? workZones[0] : null);
     if (!targetZoneObj) {
       setGpsLoading(false);
       return alert('لم يتم إضافة نطاقات عمل (Zones) بالنظام بعد. يرجى إضافة نطاق العمل أولاً.');
     }
 
     if (!navigator.geolocation) {
-      return executeMobileCheckinApi(targetZoneObj.latitude, targetZoneObj.longitude, targetZoneObj.id);
+      if (!window.isSecureContext) {
+        return executeMobileCheckinApi(targetZoneObj.latitude, targetZoneObj.longitude, gpsZoneId || undefined, false);
+      }
+      setGpsLoading(false);
+      return setGpsResult({ type: 'error', message: '⚠️ المتصفح لا يدعم تحديد الموقع الجغرافي (GPS).' });
     }
 
     navigator.geolocation.getCurrentPosition(
       async (pos) => {
-        executeMobileCheckinApi(pos.coords.latitude, pos.coords.longitude, targetZoneObj.id);
+        executeMobileCheckinApi(pos.coords.latitude, pos.coords.longitude, gpsZoneId || undefined, true);
       },
       (err) => {
-        console.warn('GPS position error on mobile:', err);
-        executeMobileCheckinApi(targetZoneObj.latitude, targetZoneObj.longitude, targetZoneObj.id);
+        if (!window.isSecureContext) {
+          console.warn('GPS blocked on HTTP origin:', err);
+          return executeMobileCheckinApi(targetZoneObj.latitude, targetZoneObj.longitude, gpsZoneId || undefined, false);
+        }
+        setGpsLoading(false);
+        const msg = err.code === 1
+          ? '⚠️ تم رفض إذن الموقع (GPS). اسمح للمتصفح بتحديد الموقع من الإعدادات وحاول مجدداً.'
+          : '⚠️ تعذر قراءة موقعك من GPS. تأكد من تشغيل خدمة الموقع ثم أعد المحاولة.';
+        setGpsResult({ type: 'error', message: msg });
       },
-      { enableHighAccuracy: false, timeout: 4000 }
+      { enableHighAccuracy: true, timeout: 12000, maximumAge: 15000 }
     );
   };
 

@@ -9,6 +9,7 @@ import PayrollManagement from './components/PayrollManagement';
 import OwnerAccountManagement from './components/OwnerAccountManagement';
 import LeaveManagement from './components/LeaveManagement';
 import EmployeeSalaryDetails from './components/EmployeeSalaryDetails';
+import MobileGpsCheckin from './components/MobileGpsCheckin';
 
 const compressImage = (file, maxWidth = 1000, maxHeight = 1000, quality = 0.6) => {
   return new Promise((resolve, reject) => {
@@ -2954,6 +2955,12 @@ ${tx.notes ? `<div class="notes-box"><strong>ملاحظات:</strong>${tx.notes}
                 onClick={() => { setActiveTab('rep-salary'); setMobileMenuOpen(false); }}
               >
                 <span>💵 تفاصيل راتبي والخصومات</span>
+              </button>
+              <button
+                className={`sidebar-tab-btn ${activeTab === 'rep-gps' ? 'active' : ''}`}
+                onClick={() => { setActiveTab('rep-gps'); setMobileMenuOpen(false); }}
+              >
+                <span>📍 تسجيل بصمة باللوكيشن</span>
               </button>
             </>
           ) : (
@@ -5964,6 +5971,11 @@ ${tx.notes ? `<div class="notes-box"><strong>ملاحظات:</strong>${tx.notes}
                 onRequestLeave={() => setActiveTab('rep-leaves')}
               />
             </div>
+          )}
+
+          {/* EMPLOYEE LIVE GPS CHECKIN TAB (All Employees, Reps & Drivers) */}
+          {activeTab === 'rep-gps' && currentUser.role === 'representative' && (
+            <MobileGpsCheckin currentUser={currentUser} />
           )}
 
           {/* NEW TRANSACTION TAB */}

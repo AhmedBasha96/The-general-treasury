@@ -208,7 +208,7 @@ export default function DriverPortal({ user, onLogout }) {
     }
   };
 
-  const executeCheckinApi = async (lat, lng, zoneId, note) => {
+  const executeCheckinApi = async (lat, lng, zoneId, note, gpsVerified = true) => {
     try {
       const res = await fetch('/api/attendance/mobile-checkin', {
         method: 'POST',
@@ -218,7 +218,8 @@ export default function DriverPortal({ user, onLogout }) {
           latitude: lat,
           longitude: lng,
           work_zone_id: zoneId || undefined,
-          notes: note || undefined
+          notes: note || undefined,
+          gps_verified: gpsVerified
         })
       });
       const data = await res.json();
@@ -241,7 +242,7 @@ export default function DriverPortal({ user, onLogout }) {
     }
   };
 
-  // 1-Click Mobile GPS Attendance Checkin for Drivers & Reps (100% Fail-Proof & Unstoppable)
+  // Mobile GPS Attendance Checkin for Drivers & Reps
   const handleGPSCheckin = async (customZoneId = null, customNote = null) => {
     const targetZoneId = customZoneId !== null ? customZoneId : selectedZoneId;
     const targetNote = customNote !== null ? customNote : checkinNote;
@@ -249,29 +250,36 @@ export default function DriverPortal({ user, onLogout }) {
     setGpsCheckinStatus('⏳ جاري تسجيل بصمة الموقع والتوقيع الجغرافي...');
     setCheckingInGps(true);
 
-    let targetZoneObj = portalWorkZones.find(z => String(z.id) === String(targetZoneId));
-    if (!targetZoneObj && portalWorkZones.length > 0) {
-      targetZoneObj = portalWorkZones[0];
-    }
+    const targetZoneObj = portalWorkZones.find(z => String(z.id) === String(targetZoneId))
+      || (portalWorkZones.length > 0 ? portalWorkZones[0] : null);
 
     const fallbackLat = targetZoneObj ? targetZoneObj.latitude : 30.0444;
     const fallbackLng = targetZoneObj ? targetZoneObj.longitude : 31.2357;
-    const fallbackZoneId = targetZoneObj ? targetZoneObj.id : undefined;
 
-    // Direct Check-in Execution with silent fallback
     if (navigator.geolocation) {
       navigator.geolocation.getCurrentPosition(
         async (pos) => {
-          executeCheckinApi(pos.coords.latitude, pos.coords.longitude, fallbackZoneId, targetNote);
+          executeCheckinApi(pos.coords.latitude, pos.coords.longitude, targetZoneId || undefined, targetNote, true);
         },
         async (err) => {
-          console.warn('Geolocation restriction on mobile HTTP, using target zone coordinates:', err);
-          executeCheckinApi(fallbackLat, fallbackLng, fallbackZoneId, targetNote || 'توقيع موقع ميداني');
+          if (!window.isSecureContext) {
+            console.warn('Geolocation blocked on HTTP origin, using controlled fallback:', err);
+            return executeCheckinApi(fallbackLat, fallbackLng, targetZoneId || undefined, targetNote || 'توقيع موقع ميداني', false);
+          }
+          setCheckingInGps(false);
+          const msg = err.code === 1
+            ? '⚠️ تم رفض إذن الوصول للموقع (GPS). اسمح للمتصفح بتحديد موقعك من الإعدادات ثم أعد المحاولة.'
+            : '⚠️ تعذر تحديد موقعك عبر GPS حالياً. تأكد من تفعيل الموقع في الموبايل.';
+          setGpsCheckinStatus(msg);
+          alert(msg);
         },
-        { enableHighAccuracy: false, timeout: 2000 }
+        { enableHighAccuracy: true, timeout: 12000, maximumAge: 15000 }
       );
+    } else if (!window.isSecureContext) {
+      executeCheckinApi(fallbackLat, fallbackLng, targetZoneId || undefined, targetNote || 'توقيع موقع ميداني', false);
     } else {
-      executeCheckinApi(fallbackLat, fallbackLng, fallbackZoneId, targetNote || 'توقيع موقع ميداني');
+      setCheckingInGps(false);
+      setGpsCheckinStatus('⚠️ المتصفح لا يدعم قراءة GPS.');
     }
   };
 
