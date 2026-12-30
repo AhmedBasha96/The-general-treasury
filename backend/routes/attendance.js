@@ -1173,15 +1173,21 @@ router.post('/mobile-checkin', async (req, res) => {
     }
 
     const perms = await getApprovedDayPermissions(pool, targetRepId, dateStr);
-    const { status, lateMinutes } = calculateScheduleMetrics(checkInDate, null, matchedRep, perms);
+    const asCheckout = action_type === 'checkout' || shouldTreatSinglePunchAsCheckout(checkInDate, matchedRep, perms);
+    const initCheckIn = asCheckout ? null : checkInDate;
+    const initCheckOut = asCheckout ? checkInDate : null;
+    const { status, lateMinutes, earlyLeaveMinutes, overtimeMinutes } = calculateScheduleMetrics(initCheckIn, initCheckOut, matchedRep, perms);
 
     await pool.request()
       .input('rep_id', sql.Int, targetRepId)
       .input('zk_user_id', sql.VarChar, String(zkCode))
       .input('date', sql.VarChar, dateStr)
-      .input('check_in', sql.DateTime, checkInDate)
+      .input('check_in', sql.DateTime, initCheckIn)
+      .input('check_out', sql.DateTime, initCheckOut)
       .input('status', sql.VarChar, status)
       .input('late_minutes', sql.Int, lateMinutes)
+      .input('early_leave_minutes', sql.Int, earlyLeaveMinutes)
+      .input('overtime_minutes', sql.Int, overtimeMinutes)
       .input('device_name', sql.NVarChar, deviceName)
       .input('notes', sql.NVarChar, finalNotes)
       .input('latitude', sql.Float, userLat)
@@ -1189,19 +1195,20 @@ router.post('/mobile-checkin', async (req, res) => {
       .input('work_zone_id', sql.Int, matchedZone.id)
       .input('checkin_method', sql.VarChar, 'mobile_gps')
       .query(`
-        INSERT INTO attendance_logs (rep_id, zk_user_id, date, check_in, status, late_minutes, device_name, notes, latitude, longitude, work_zone_id, checkin_method, created_at)
-        VALUES (@rep_id, @zk_user_id, @date, @check_in, @status, @late_minutes, @device_name, @notes, @latitude, @longitude, @work_zone_id, @checkin_method, GETDATE());
+        INSERT INTO attendance_logs (rep_id, zk_user_id, date, check_in, check_out, status, late_minutes, early_leave_minutes, overtime_minutes, device_name, notes, latitude, longitude, work_zone_id, checkin_method, created_at)
+        VALUES (@rep_id, @zk_user_id, @date, @check_in, @check_out, @status, @late_minutes, @early_leave_minutes, @overtime_minutes, @device_name, @notes, @latitude, @longitude, @work_zone_id, @checkin_method, GETDATE());
       `);
 
     res.json({
       success: true,
       message: isUnverifiedHttp
-        ? `🟡 تم تسجيل التواجد عبر HTTP في (${matchedZone.name}) — لتفعيل التحقق الفعلي من GPS استخدم رابط HTTPS.`
-        : `🟢 تم إثبات البصمة والتوقيع الجغرافي بنجاح في موقع (${matchedZone.name}) على مسافة ${matchedZone.distance} متر.`,
+        ? `🟡 تم تسجيل ${asCheckout ? 'بصمة الانصراف' : 'التواجد'} عبر HTTP في (${matchedZone.name}) — لتفعيل التحقق الفعلي من GPS استخدم رابط HTTPS.`
+        : `🟢 تم ${asCheckout ? 'تسجيل بصمة الانصراف بنجاح' : 'إثبات البصمة والتوقيع الجغرافي بنجاح'} في موقع (${matchedZone.name}) على مسافة ${matchedZone.distance} متر.`,
       zoneName: matchedZone.name,
       distanceMeters: matchedZone.distance,
       gpsVerified: !isUnverifiedHttp,
-      checkInTime: checkInDate
+      checkInTime: initCheckIn,
+      checkOutTime: initCheckOut
     });
 
   } catch (error) {
@@ -1684,7 +1691,6 @@ async function autoConvertAfternoonCheckouts(pool) {
     WHERE a.check_in IS NOT NULL
       AND a.check_out IS NULL
       AND a.status IN ('present', 'late')
-      AND (a.checkin_method IS NULL OR a.checkin_method <> 'mobile_gps')
       AND a.zk_user_id <> 'MANUAL'
   `);
 
