@@ -769,56 +769,6 @@ export default function AttendanceManagement({ onOpenLeaves }) {
     }
   };
 
-  const [togglingId, setTogglingId] = useState(null);
-
-  const handleTogglePunchType = async (row) => {
-    const targetLabel = row.check_in ? 'انصراف فقط' : 'حضور فقط';
-    if (!window.confirm(`هل تريد تحويل بصمة (${row.rep_name || row.zk_user_id}) يوم ${row.date} إلى (${targetLabel})؟`)) return;
-    setTogglingId(row.id);
-    setError('');
-    setSuccessMsg('');
-    try {
-      const res = await fetch(`/api/attendance/${row.id}/toggle-punch-type`, { method: 'POST' });
-      const data = await res.json();
-      if (!res.ok) {
-        setError(data.error || 'فشل تحويل نوع البصمة');
-      } else {
-        setSuccessMsg(data.message);
-        await loadAttendance();
-      }
-    } catch {
-      setError('تعذر الاتصال بالسيرفر');
-    } finally {
-      setTogglingId(null);
-    }
-  };
-
-  const handleFixSingleCheckouts = async () => {
-    const scopeText = dateFilter ? `يوم ${dateFilter}` : 'جميع الأيام الظاهرة';
-    if (!window.confirm(`هل تريد فرز البصمات المسائية المنفردة (${scopeText}) لموظفي (الحضور والانصراف) وتحويلها تلقائياً إلى (انصراف فقط)؟`)) return;
-    setShiftSaving(true);
-    setError('');
-    setSuccessMsg('');
-    try {
-      const res = await fetch('/api/attendance/fix-single-checkouts', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ date_filter: dateFilter || null })
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        setError(data.error || 'فشل فرز البصمات');
-      } else {
-        setSuccessMsg(data.message);
-        await loadAttendance();
-      }
-    } catch {
-      setError('تعذر الاتصال بالسيرفر');
-    } finally {
-      setShiftSaving(false);
-    }
-  };
-
   return (
     <div style={{ padding: '1rem', direction: 'rtl' }}>
 
@@ -999,15 +949,7 @@ export default function AttendanceManagement({ onOpenLeaves }) {
             />
           </div>
 
-          <div style={{ display: 'flex', gap: '0.6rem', flexWrap: 'wrap' }}>
-            <button
-              onClick={handleFixSingleCheckouts}
-              disabled={shiftSaving}
-              style={{ padding: '0.6rem 1.05rem', background: 'rgba(245,158,11,0.18)', color: '#fde047', border: '1px solid rgba(245,158,11,0.45)', borderRadius: '12px', fontSize: '0.84rem', fontWeight: '800', cursor: 'pointer' }}
-              title="تحويل أي بصمة مسائية منفردة بدون حضور صباحي إلى انصراف فقط"
-            >
-              🔄 فرز الانصراف المنفرد
-            </button>
+          <div style={{ display: 'flex', gap: '0.6rem' }}>
             <button
               onClick={loadAttendance}
               style={{ padding: '0.6rem 1.1rem', background: '#2563eb', color: '#ffffff', border: 'none', borderRadius: '12px', fontSize: '0.88rem', fontWeight: '800', cursor: 'pointer' }}
@@ -1114,26 +1056,6 @@ export default function AttendanceManagement({ onOpenLeaves }) {
                           ⚠️ لم يسجل انصراف بعد
                         </div>
                       ) : null}
-                      {(Boolean(a.check_in) !== Boolean(a.check_out)) && (a.status === 'present' || a.status === 'late') && (
-                        <button
-                          type="button"
-                          disabled={togglingId === a.id}
-                          onClick={() => handleTogglePunchType(a)}
-                          style={{
-                            marginTop: '0.35rem',
-                            padding: '0.18rem 0.55rem',
-                            fontSize: '0.72rem',
-                            fontWeight: '800',
-                            borderRadius: '7px',
-                            cursor: 'pointer',
-                            background: a.check_in ? 'rgba(245,158,11,0.16)' : 'rgba(56,189,248,0.16)',
-                            color: a.check_in ? '#fde047' : '#38bdf8',
-                            border: a.check_in ? '1px solid rgba(245,158,11,0.4)' : '1px solid rgba(56,189,248,0.4)'
-                          }}
-                        >
-                          {togglingId === a.id ? '⏳...' : (a.check_in ? '⇄ تحويل لانصراف فقط' : '⇄ تحويل لحضور فقط')}
-                        </button>
-                      )}
                     </td>
                     <td style={{ padding: '0.8rem', textAlign: 'center', fontWeight: 'bold' }}>
                       {(() => {

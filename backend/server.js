@@ -6465,6 +6465,14 @@ app.delete('/api/owner-account/transactions/:id', async (req, res) => {
 // Start Database connection and then Express server
 connectDB()
   .then(async (pool) => {
+    try {
+      const converted = await attendanceRouter.autoConvertAfternoonCheckouts(pool);
+      if (converted > 0) {
+        console.log(`Auto-converted ${converted} post-12PM single attendance punch(es) to check-out only.`);
+      }
+    } catch (convErr) {
+      console.error('Warning: autoConvertAfternoonCheckouts skipped:', convErr.message);
+    }
     app.listen(PORT, () => {
       console.log(`Server is running on port ${PORT}`);
     });
