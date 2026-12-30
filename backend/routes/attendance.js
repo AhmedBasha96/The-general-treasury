@@ -197,14 +197,18 @@ async function recalculateAttendanceForRep(db, repId) {
 
   const rep = repRes.recordset[0];
   const zkId = rep.zk_user_id ? String(rep.zk_user_id).trim() : '';
+  const repCode = rep.code ? String(rep.code).trim() : '';
 
   const logsRes = await db.request()
     .input('repId', sql.Int, rep.id)
     .input('zkId', sql.VarChar(50), zkId)
+    .input('repCode', sql.VarChar(50), repCode)
     .query(`
       SELECT id, rep_id, check_in, check_out, status, late_minutes, early_leave_minutes, overtime_minutes
       FROM attendance_logs
-      WHERE rep_id = @repId OR (@zkId <> '' AND zk_user_id = @zkId)
+      WHERE rep_id = @repId
+         OR (@zkId <> '' AND zk_user_id = @zkId)
+         OR (@zkId = '' AND @repCode <> '' AND zk_user_id = @repCode AND NOT EXISTS (SELECT 1 FROM representatives r2 WHERE r2.zk_user_id = attendance_logs.zk_user_id))
     `);
 
   let updatedCount = 0;
@@ -1188,6 +1192,121 @@ router.put('/schedule/:repId', async (req, res) => {
   } catch (error) {
     console.error('Error updating employee schedule:', error);
     res.status(500).json({ error: 'حدث خطأ أثناء حفظ مواعيد الحضور والانصراف' });
+  }
+});
+
+// 17. POST /api/attendance/shift-hours - Shift biometric log timestamps by hours offset and recalculate
+router.post('/shift-hours', async (req, res) => {
+  const { hours_offset, date_filter } = req.body;
+  const parsedOffset = Number(hours_offset);
+
+  if (isNaN(parsedOffset) || parsedOffset === 0 || parsedOffset < -48 || parsedOffset > 48) {
+    return res.status(400).json({ error: 'عدد الساعات يجب أن يكون رقماً صحيحاً أو عشرياً بين -48 و +48 ولا يساوي صفر' });
+  }
+
+  const offsetMs = Math.round(parsedOffset * 3600 * 1000);
+
+  try {
+    const pool = getPool();
+    const transaction = new sql.Transaction(pool);
+    await transaction.begin();
+
+    try {
+      const request = transaction.request();
+      let whereClause = `WHERE (a.checkin_method IS NULL OR a.checkin_method <> 'mobile_gps') AND a.zk_user_id <> 'MANUAL'`;
+      if (date_filter && typeof date_filter === 'string' && date_filter.trim()) {
+        whereClause += ` AND a.date = @dateFilter`;
+        request.input('dateFilter', sql.VarChar(20), date_filter.trim());
+      }
+
+      const logsRes = await request.query(`
+        SELECT
+          a.id, a.rep_id, a.zk_user_id, a.check_in, a.check_out, a.status,
+          r.id AS matched_rep_id, r.attendance_mode, r.work_start_time, r.work_end_time, r.grace_minutes
+        FROM attendance_logs a
+        OUTER APPLY (
+          SELECT TOP 1 id, attendance_mode, work_start_time, work_end_time, grace_minutes
+          FROM representatives
+          WHERE id = a.rep_id OR zk_user_id = a.zk_user_id OR code = a.zk_user_id
+          ORDER BY CASE WHEN id = a.rep_id THEN 0 WHEN zk_user_id = a.zk_user_id THEN 1 ELSE 2 END, id ASC
+        ) r
+        ${whereClause}
+      `);
+
+      let updatedCount = 0;
+      for (const log of logsRes.recordset) {
+        if (!log.check_in) continue;
+        const newCheckIn = new Date(new Date(log.check_in).getTime() + offsetMs);
+        const newCheckOut = log.check_out ? new Date(new Date(log.check_out).getTime() + offsetMs) : null;
+        const newDate = formatLocalDate(newCheckIn);
+
+        if (log.status === 'absent' || log.status === 'excused') {
+          await transaction.request()
+            .input('id', sql.Int, log.id)
+            .input('date', sql.VarChar, newDate)
+            .input('check_in', sql.DateTime, newCheckIn)
+            .input('check_out', sql.DateTime, newCheckOut)
+            .query('UPDATE attendance_logs SET date = @date, check_in = @check_in, check_out = @check_out WHERE id = @id');
+          updatedCount++;
+          continue;
+        }
+
+        const schedule = log.matched_rep_id ? {
+          attendance_mode: log.attendance_mode,
+          work_start_time: log.work_start_time,
+          work_end_time: log.work_end_time,
+          grace_minutes: log.grace_minutes
+        } : null;
+
+        const { status, lateMinutes, earlyLeaveMinutes, overtimeMinutes } = calculateScheduleMetrics(newCheckIn, newCheckOut, schedule);
+
+        await transaction.request()
+          .input('id', sql.Int, log.id)
+          .input('rep_id', sql.Int, log.rep_id || log.matched_rep_id || null)
+          .input('date', sql.VarChar, newDate)
+          .input('check_in', sql.DateTime, newCheckIn)
+          .input('check_out', sql.DateTime, newCheckOut)
+          .input('status', sql.VarChar, status)
+          .input('late_minutes', sql.Int, lateMinutes)
+          .input('early_leave_minutes', sql.Int, earlyLeaveMinutes)
+          .input('overtime_minutes', sql.Int, overtimeMinutes)
+          .query(`
+            UPDATE attendance_logs
+            SET rep_id = @rep_id,
+                date = @date,
+                check_in = @check_in,
+                check_out = @check_out,
+                status = @status,
+                late_minutes = @late_minutes,
+                early_leave_minutes = @early_leave_minutes,
+                overtime_minutes = @overtime_minutes
+            WHERE id = @id
+          `);
+        updatedCount++;
+      }
+
+      await transaction.commit();
+
+      try {
+        await logAuditLog(req, 'تصحيح فرق توقيت سجلات البصمة', 'attendance', null, {
+          hours_offset: parsedOffset,
+          date_filter: date_filter || 'all',
+          updated_count: updatedCount
+        });
+      } catch {}
+
+      res.json({
+        success: true,
+        message: `تم تعديل توقيت ${updatedCount} سجل بصمة بمقدار (${parsedOffset > 0 ? `+${parsedOffset}` : parsedOffset} ساعة) وإعادة احتساب التأخير بنجاح`,
+        updatedCount
+      });
+    } catch (innerErr) {
+      await transaction.rollback();
+      throw innerErr;
+    }
+  } catch (error) {
+    console.error('Error shifting attendance hours:', error);
+    res.status(500).json({ error: 'حدث خطأ أثناء تصحيح توقيت السجلات' });
   }
 });
 

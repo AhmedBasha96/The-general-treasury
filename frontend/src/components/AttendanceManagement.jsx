@@ -41,6 +41,13 @@ export default function AttendanceManagement() {
   const [scheduleSavingId, setScheduleSavingId] = useState(null);
   const [scheduleNotice, setScheduleNotice] = useState(null);
 
+  // Clock Offset Correction Modal (fix AM/PM 12h or device clock offset on existing logs)
+  const [showShiftModal, setShowShiftModal] = useState(false);
+  const [shiftHoursOffset, setShiftHoursOffset] = useState('-12');
+  const [shiftDateScope, setShiftDateScope] = useState('all'); // 'all' | 'filtered'
+  const [shiftSaving, setShiftSaving] = useState(false);
+  const [shiftError, setShiftError] = useState('');
+
   // Geofence Work Zones State
   const [workZones, setWorkZones] = useState([]);
   const [showZonesModal, setShowZonesModal] = useState(false);
@@ -658,6 +665,38 @@ export default function AttendanceManagement() {
     }
   };
 
+  const handleApplyShiftHours = async (e) => {
+    e.preventDefault();
+    const numOffset = Number(shiftHoursOffset);
+    if (isNaN(numOffset) || numOffset === 0 || numOffset < -48 || numOffset > 48) {
+      return setShiftError('أدخل فرق ساعات صحيح (مثل -12 أو -14)');
+    }
+    setShiftSaving(true);
+    setShiftError('');
+    try {
+      const res = await fetch('/api/attendance/shift-hours', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          hours_offset: numOffset,
+          date_filter: shiftDateScope === 'filtered' && dateFilter ? dateFilter : null
+        })
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setShiftError(data.error || 'فشل تعديل توقيت السجلات');
+      } else {
+        setShowShiftModal(false);
+        setSuccessMsg(data.message);
+        await loadAttendance();
+      }
+    } catch (err) {
+      setShiftError('تعذر الاتصال بالسيرفر');
+    } finally {
+      setShiftSaving(false);
+    }
+  };
+
   return (
     <div style={{ padding: '1rem', direction: 'rtl' }}>
 
@@ -705,6 +744,13 @@ export default function AttendanceManagement() {
             style={{ padding: '0.65rem 1.1rem', background: 'linear-gradient(135deg, #0ea5e9, #2563eb)', color: '#ffffff', border: 'none', borderRadius: '12px', fontSize: '0.88rem', fontWeight: '800', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '0.4rem', boxShadow: '0 4px 14px rgba(14,165,233,0.3)' }}
           >
             ⏰ مواعيد الحضور والانصراف
+          </button>
+
+          <button
+            onClick={() => { setShiftError(''); setShiftHoursOffset('-12'); setShiftDateScope(dateFilter ? 'filtered' : 'all'); setShowShiftModal(true); }}
+            style={{ padding: '0.65rem 1.1rem', background: 'rgba(244,63,94,0.16)', color: '#fda4af', border: '1px solid rgba(244,63,94,0.4)', borderRadius: '12px', fontSize: '0.88rem', fontWeight: '800', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '0.4rem' }}
+          >
+            🛠️ تصحيح ساعة البصمة
           </button>
 
           <button
@@ -1590,6 +1636,101 @@ export default function AttendanceManagement() {
                 );
               })()}
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: Shift Biometric Clock Offset */}
+      {showShiftModal && (
+        <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(15,23,42,0.85)', backdropFilter: 'blur(8px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1130, padding: '1rem' }}>
+          <div style={{ background: 'linear-gradient(145deg, #1e293b 0%, #0f172a 100%)', borderRadius: '24px', maxWidth: '520px', width: '100%', padding: '1.75rem', border: '1px solid rgba(255,255,255,0.12)', boxShadow: '0 25px 50px -12px rgba(0,0,0,0.65)', direction: 'rtl', color: '#f8fafc' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem', borderBottom: '1px solid #334155', paddingBottom: '0.75rem' }}>
+              <h3 style={{ margin: 0, fontWeight: '800' }}>🛠️ تصحيح فرق ساعة البصمة للسجلات</h3>
+              <button onClick={() => setShowShiftModal(false)} style={{ background: 'none', border: 'none', fontSize: '1.5rem', color: '#94a3b8', cursor: 'pointer' }}>✕</button>
+            </div>
+
+            <p style={{ margin: '0 0 1rem 0', fontSize: '0.86rem', color: '#cbd5e1', lineHeight: 1.6 }}>
+              استخدم هذه الأداة إذا كانت سجلات جهاز البصمة مسجلة بتوقيت <strong style={{ color: '#fbbf24' }}>م (مساءً)</strong> بدلاً من <strong style={{ color: '#4ade80' }}>ص (صباحاً)</strong> لتعديل السجلات المخزنة وإعادة احتساب التأخير تلقائياً.
+            </p>
+
+            {shiftError && (
+              <div style={{ background: 'rgba(239,68,68,0.15)', border: '1px solid #ef4444', color: '#fca5a5', padding: '0.6rem 0.9rem', borderRadius: '10px', fontSize: '0.85rem', marginBottom: '0.9rem' }}>
+                ⚠️ {shiftError}
+              </div>
+            )}
+
+            <form onSubmit={handleApplyShiftHours} style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+              <div>
+                <label style={{ display: 'block', marginBottom: '0.4rem', fontWeight: 'bold', fontSize: '0.85rem', color: '#cbd5e1' }}>عدد ساعات التعديل (مثال: -12 لتقليل 12 ساعة):</label>
+                <div style={{ display: 'flex', gap: '0.5rem', marginBottom: '0.5rem', flexWrap: 'wrap' }}>
+                  {['-12', '-14', '-2', '+12'].map(preset => (
+                    <button
+                      key={preset}
+                      type="button"
+                      onClick={() => setShiftHoursOffset(preset)}
+                      style={{
+                        padding: '0.4rem 0.85rem',
+                        borderRadius: '8px',
+                        border: 'none',
+                        fontWeight: 'bold',
+                        cursor: 'pointer',
+                        background: String(shiftHoursOffset) === preset ? '#2563eb' : '#334155',
+                        color: '#fff',
+                        fontSize: '0.82rem'
+                      }}
+                    >
+                      {preset} ساعة
+                    </button>
+                  ))}
+                </div>
+                <input
+                  type="number"
+                  step="0.5"
+                  className="input-field"
+                  value={shiftHoursOffset}
+                  onChange={(e) => setShiftHoursOffset(e.target.value)}
+                  style={{ width: '100%', background: '#0f172a', color: '#f8fafc', padding: '0.65rem' }}
+                  required
+                />
+              </div>
+
+              <div>
+                <label style={{ display: 'block', marginBottom: '0.4rem', fontWeight: 'bold', fontSize: '0.85rem', color: '#cbd5e1' }}>نطاق التطبيق:</label>
+                <select
+                  className="input-field"
+                  value={shiftDateScope}
+                  onChange={(e) => setShiftDateScope(e.target.value)}
+                  style={{ width: '100%', background: '#0f172a', color: '#f8fafc', padding: '0.65rem' }}
+                >
+                  <option value="all">جميع سجلات البصمة المخزنة</option>
+                  {dateFilter && <option value="filtered">سجلات يوم {dateFilter} فقط</option>}
+                </select>
+              </div>
+
+              {filteredLogs.length > 0 && !isNaN(Number(shiftHoursOffset)) && Number(shiftHoursOffset) !== 0 && (
+                <div style={{ background: 'rgba(14,165,233,0.08)', border: '1px solid rgba(14,165,233,0.3)', borderRadius: '12px', padding: '0.75rem 0.9rem', fontSize: '0.83rem' }}>
+                  <div style={{ color: '#38bdf8', fontWeight: 'bold', marginBottom: '0.3rem' }}>معاينة على أحدث بصمة ظاهرة:</div>
+                  {(() => {
+                    const sample = filteredLogs[0];
+                    const oldDt = new Date(sample.check_in);
+                    const newDt = new Date(oldDt.getTime() + Number(shiftHoursOffset) * 3600000);
+                    return (
+                      <div style={{ display: 'flex', justifyContent: 'space-between', gap: '0.5rem', flexWrap: 'wrap' }}>
+                        <span style={{ color: '#fca5a5' }}>قبل: {oldDt.toLocaleString('ar-EG', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' })}</span>
+                        <span style={{ color: '#4ade80', fontWeight: 'bold' }}>بعد: {newDt.toLocaleString('ar-EG', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' })}</span>
+                      </div>
+                    );
+                  })()}
+                </div>
+              )}
+
+              <div style={{ display: 'flex', gap: '0.75rem', marginTop: '0.4rem' }}>
+                <button type="submit" disabled={shiftSaving} className="btn btn-primary" style={{ flex: 1, padding: '0.75rem', fontWeight: 'bold', background: '#e11d48' }}>
+                  {shiftSaving ? 'جاري التصحيح وإعادة الحساب...' : 'تطبيق التصحيح وإعادة الحساب'}
+                </button>
+                <button type="button" className="btn btn-secondary" onClick={() => setShowShiftModal(false)} style={{ padding: '0.75rem 1.25rem' }}>إلغاء</button>
+              </div>
+            </form>
           </div>
         </div>
       )}

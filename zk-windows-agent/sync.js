@@ -80,11 +80,20 @@ async function syncOnce() {
     console.log(`[${nowStr}] Connecting to ZKTeco MB20 at ${ZK_IP}:${ZK_PORT}...`);
     await zk.createSocket();
 
-    // Read-only clock check for diagnostics
+    // Read-only clock check: detect drift vs Windows Server local time (never calls zk.setTime)
+    let clockOffsetMs = Number(config.clockOffsetHours || 0) * 3600 * 1000;
     try {
       const devTime = await zk.getTime();
+      const serverNow = new Date();
       if (devTime && !isNaN(new Date(devTime).getTime())) {
-        console.log(`[${nowStr}] MB20 Device Clock: ${formatLocalDateTime(new Date(devTime))}`);
+        const deviceNow = new Date(devTime);
+        const driftMinutes = Math.round((deviceNow.getTime() - serverNow.getTime()) / 60000);
+        console.log(`[${nowStr}] Windows Time: ${formatLocalDateTime(serverNow)} | MB20 Clock: ${formatLocalDateTime(deviceNow)}`);
+        if (!config.clockOffsetHours && Math.abs(driftMinutes) >= 5 && Math.abs(driftMinutes) <= 365 * 24 * 60) {
+          clockOffsetMs = driftMinutes * 60000;
+          const sign = driftMinutes > 0 ? '+' : '';
+          console.log(`[${nowStr}] Detected MB20 clock drift (${sign}${driftMinutes} min) -> auto-correcting timestamps in sync only (device untouched).`);
+        }
       }
     } catch {}
 
@@ -122,10 +131,11 @@ async function syncOnce() {
       .map((item) => {
         const zkId = String(item.user_id || item.deviceUserId || item.userId || item.uid || '').trim();
         const rawTime = item.record_time || item.recordTime || item.attTime;
-        const t = rawTime ? new Date(rawTime) : null;
-        return { zkId, t };
+        const rawT = rawTime ? new Date(rawTime) : null;
+        const t = (rawT && !isNaN(rawT.getTime())) ? new Date(rawT.getTime() - clockOffsetMs) : null;
+        return { zkId, rawT, t };
       })
-      .filter((x) => x.zkId && x.t && !isNaN(x.t.getTime()));
+      .filter((x) => x.zkId && x.rawT && x.t && !isNaN(x.t.getTime()));
 
     if (rawLogs.length > 0 && normalizedLogs.length === 0) {
       console.warn(`[${nowStr}] Warning: Could not parse log format. Sample:`, JSON.stringify(rawLogs[0]));
@@ -150,8 +160,8 @@ async function syncOnce() {
     const seenInRun = new Set();
 
     for (const log of parsedLogs) {
-      // Key per exact punch timestamp so both check-in and check-out punches upload cleanly
-      const punchKey = `${log.zkId}|${log.t.toISOString()}`;
+      // Key per raw device timestamp so clock-drift correction never re-sends identical punches
+      const punchKey = `${log.zkId}|${log.rawT.toISOString()}`;
       if (sentKeys.has(punchKey) || seenInRun.has(punchKey)) continue;
       seenInRun.add(punchKey);
       pendingRecords.push({
