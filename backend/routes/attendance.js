@@ -53,8 +53,25 @@ function getCairoMinutesFromMidnight(dateObj) {
   return hour * 60 + minute;
 }
 
-// Compute status, late_minutes, early_leave_minutes, overtime_minutes using per-employee schedule
-function calculateScheduleMetrics(checkInDate, checkOutDate = null, schedule = null) {
+// Fetch approved half-day permissions for an employee on a specific date
+async function getApprovedDayPermissions(db, repId, dateStr) {
+  if (!repId || !dateStr) return [];
+  const res = await db.request()
+    .input('repId', sql.Int, repId)
+    .input('dateStr', sql.VarChar(20), dateStr)
+    .query(`
+      SELECT leave_type, ISNULL(permission_minutes, 0) AS permission_minutes, is_paid
+      FROM leave_requests
+      WHERE rep_id = @repId
+        AND status = 'approved'
+        AND leave_type IN ('half_day_late', 'half_day_early')
+        AND start_date <= @dateStr AND end_date >= @dateStr
+    `);
+  return res.recordset;
+}
+
+// Compute status, late_minutes, early_leave_minutes, overtime_minutes using per-employee schedule & permissions
+function calculateScheduleMetrics(checkInDate, checkOutDate = null, schedule = null, permissions = []) {
   const s = schedule || {};
   const mode = s.attendance_mode === 'checkin_checkout' ? 'checkin_checkout' : 'checkin_only';
   const startMins = parseTimeToMinutes(s.work_start_time, 8 * 60);
@@ -62,7 +79,7 @@ function calculateScheduleMetrics(checkInDate, checkOutDate = null, schedule = n
   const grace = Math.max(0, parseInt(s.grace_minutes, 10) || 0);
 
   const arrivalMins = getCairoMinutesFromMidnight(checkInDate);
-  const lateMinutes = arrivalMins > (startMins + grace) ? (arrivalMins - startMins) : 0;
+  let lateMinutes = arrivalMins > (startMins + grace) ? (arrivalMins - startMins) : 0;
 
   let earlyLeaveMinutes = 0;
   let overtimeMinutes = 0;
@@ -77,6 +94,20 @@ function calculateScheduleMetrics(checkInDate, checkOutDate = null, schedule = n
         } else if (outMins > endMins) {
           overtimeMinutes = outMins - endMins;
         }
+      }
+    }
+  }
+
+  // Apply approved half-day permission coverage (late arrival or early departure)
+  if (Array.isArray(permissions) && permissions.length > 0) {
+    const shiftDuration = (endMins > startMins) ? (endMins - startMins) : 480;
+    const defaultHalfMins = Math.max(60, Math.round(shiftDuration / 2));
+    for (const perm of permissions) {
+      const coverMins = Number(perm.permission_minutes) > 0 ? Number(perm.permission_minutes) : defaultHalfMins;
+      if (perm.leave_type === 'half_day_late') {
+        lateMinutes = Math.max(0, lateMinutes - coverMins);
+      } else if (perm.leave_type === 'half_day_early') {
+        earlyLeaveMinutes = Math.max(0, earlyLeaveMinutes - coverMins);
       }
     }
   }
@@ -101,7 +132,8 @@ async function upsertAttendancePunch(db, { rep, zkCode, punchDate, deviceName, n
     `);
 
   if (existingRes.recordset.length === 0) {
-    const { status, lateMinutes, earlyLeaveMinutes, overtimeMinutes } = calculateScheduleMetrics(punchDate, null, rep);
+    const perms = await getApprovedDayPermissions(db, repId, dateStr);
+    const { status, lateMinutes, earlyLeaveMinutes, overtimeMinutes } = calculateScheduleMetrics(punchDate, null, rep, perms);
     await db.request()
       .input('rep_id', sql.Int, repId)
       .input('zk_user_id', sql.VarChar, zkCode)
@@ -160,7 +192,8 @@ async function upsertAttendancePunch(db, { rep, zkCode, punchDate, deviceName, n
     return 'skipped';
   }
 
-  const { status, lateMinutes, earlyLeaveMinutes, overtimeMinutes } = calculateScheduleMetrics(newCheckIn, newCheckOut, rep);
+  const perms = await getApprovedDayPermissions(db, repId || existing.rep_id, dateStr);
+  const { status, lateMinutes, earlyLeaveMinutes, overtimeMinutes } = calculateScheduleMetrics(newCheckIn, newCheckOut, rep, perms);
   await db.request()
     .input('id', sql.Int, existing.id)
     .input('rep_id', sql.Int, repId || existing.rep_id || null)
@@ -204,12 +237,23 @@ async function recalculateAttendanceForRep(db, repId) {
     .input('zkId', sql.VarChar(50), zkId)
     .input('repCode', sql.VarChar(50), repCode)
     .query(`
-      SELECT id, rep_id, check_in, check_out, status, late_minutes, early_leave_minutes, overtime_minutes
+      SELECT id, rep_id, date, check_in, check_out, status, late_minutes, early_leave_minutes, overtime_minutes
       FROM attendance_logs
       WHERE rep_id = @repId
          OR (@zkId <> '' AND zk_user_id = @zkId)
          OR (@zkId = '' AND @repCode <> '' AND zk_user_id = @repCode AND NOT EXISTS (SELECT 1 FROM representatives r2 WHERE r2.zk_user_id = attendance_logs.zk_user_id))
     `);
+
+  const permsRes = await db.request()
+    .input('repId', sql.Int, rep.id)
+    .query(`
+      SELECT leave_type, ISNULL(permission_minutes, 0) AS permission_minutes, start_date, end_date
+      FROM leave_requests
+      WHERE rep_id = @repId
+        AND status = 'approved'
+        AND leave_type IN ('half_day_late', 'half_day_early')
+    `);
+  const allPerms = permsRes.recordset;
 
   let updatedCount = 0;
   for (const log of logsRes.recordset) {
@@ -228,7 +272,8 @@ async function recalculateAttendanceForRep(db, repId) {
       continue;
     }
 
-    const { status, lateMinutes, earlyLeaveMinutes, overtimeMinutes } = calculateScheduleMetrics(log.check_in, log.check_out, rep);
+    const dayPerms = allPerms.filter(p => p.start_date <= log.date && p.end_date >= log.date);
+    const { status, lateMinutes, earlyLeaveMinutes, overtimeMinutes } = calculateScheduleMetrics(log.check_in, log.check_out, rep, dayPerms);
     const changed = (
       log.rep_id !== rep.id ||
       log.status !== status ||

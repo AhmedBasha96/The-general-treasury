@@ -4,7 +4,9 @@ const LEAVE_LABELS = {
   annual: 'إجازة سنوية',
   casual: 'إجازة عارضة',
   sick: 'إجازة مرضية',
-  unpaid: 'إجازة بدون أجر'
+  unpaid: 'إجازة بدون أجر',
+  half_day_late: 'إذن نص يوم (حضور متأخر)',
+  half_day_early: 'إذن نص يوم (انصراف مبكر)'
 };
 
 export default function EmployeeSalaryDetails({ repId, initialYear, initialMonth, onClose, onRequestLeave }) {
@@ -341,7 +343,12 @@ export default function EmployeeSalaryDetails({ repId, initialYear, initialMonth
                   {details.leaves.map(lv => (
                     <div key={lv.id} style={{ padding: '0.65rem', background: 'rgba(255,255,255,0.03)', borderRadius: '10px', border: '1px solid #334155' }}>
                       <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 'bold' }}>
-                        <span>{LEAVE_LABELS[lv.leave_type] || lv.leave_type} ({lv.days_count} يوم)</span>
+                        <span>
+                          {LEAVE_LABELS[lv.leave_type] || lv.leave_type}{' '}
+                          {(lv.leave_type === 'half_day_late' || lv.leave_type === 'half_day_early')
+                            ? `(${lv.permission_minutes || 240} د)`
+                            : `(${lv.days_count} يوم)`}
+                        </span>
                         <span style={{ color: lv.status === 'approved' ? '#4ade80' : lv.status === 'rejected' ? '#f87171' : '#fbbf24' }}>
                           {lv.status === 'approved' ? '✅ معتمدة' : lv.status === 'rejected' ? '❌ مرفوضة' : '⏳ معلق'}
                         </span>

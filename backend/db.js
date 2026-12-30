@@ -940,6 +940,27 @@ async function createTables() {
         BEGIN
           ALTER TABLE payroll_items ADD policy_deduction DECIMAL(18,2) DEFAULT 0;
         END
+
+        -- Migration: Support half-day permissions & fractional absence days (0.5 day)
+        IF NOT EXISTS (SELECT * FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'leave_requests' AND COLUMN_NAME = 'permission_minutes')
+        BEGIN
+          ALTER TABLE leave_requests ADD permission_minutes INT DEFAULT 0;
+        END
+
+        IF EXISTS (
+          SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS
+          WHERE TABLE_NAME = 'payroll_items' AND COLUMN_NAME = 'absence_days' AND DATA_TYPE = 'int'
+        )
+        BEGIN
+          DECLARE @dfName NVARCHAR(200);
+          SELECT @dfName = dc.name
+          FROM sys.default_constraints dc
+          JOIN sys.columns c ON dc.parent_object_id = c.object_id AND dc.parent_column_id = c.column_id
+          WHERE dc.parent_object_id = OBJECT_ID('payroll_items') AND c.name = 'absence_days';
+          IF @dfName IS NOT NULL EXEC('ALTER TABLE payroll_items DROP CONSTRAINT [' + @dfName + ']');
+          ALTER TABLE payroll_items ALTER COLUMN absence_days DECIMAL(8,1) NULL;
+          ALTER TABLE payroll_items ADD CONSTRAINT DF_payroll_items_absence_days DEFAULT 0 FOR absence_days;
+        END
       `);
 
     console.log('Database tables verified/created (including ZKTeco Attendance, Audit Logs & Loans).');

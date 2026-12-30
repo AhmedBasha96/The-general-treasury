@@ -1,17 +1,21 @@
 import React, { useState, useEffect } from 'react';
 
 const LEAVE_TYPE_OPTIONS = [
-  { value: 'annual', label: '🏖️ إجازة سنوية (بأجر)', defaultPaid: true },
-  { value: 'casual', label: '🕒 إجازة عارضة (بأجر)', defaultPaid: true },
-  { value: 'sick', label: '🏥 إجازة مرضية (بأجر)', defaultPaid: true },
-  { value: 'unpaid', label: '💸 إجازة بدون أجر (تُخصم من الراتب)', defaultPaid: false }
+  { value: 'annual', label: '🏖️ إجازة سنوية (بأجر)', defaultPaid: true, isHalfDay: false },
+  { value: 'casual', label: '🕒 إجازة عارضة (بأجر)', defaultPaid: true, isHalfDay: false },
+  { value: 'sick', label: '🏥 إجازة مرضية (بأجر)', defaultPaid: true, isHalfDay: false },
+  { value: 'unpaid', label: '💸 إجازة بدون أجر (تُخصم من الراتب)', defaultPaid: false, isHalfDay: false },
+  { value: 'half_day_late', label: '🕐 إذن نص يوم (حضور متأخر)', defaultPaid: true, isHalfDay: true },
+  { value: 'half_day_early', label: '🕒 إذن نص يوم (انصراف مبكر)', defaultPaid: true, isHalfDay: true }
 ];
 
 const LEAVE_LABELS = {
   annual: 'إجازة سنوية',
   casual: 'إجازة عارضة',
   sick: 'إجازة مرضية',
-  unpaid: 'إجازة بدون أجر'
+  unpaid: 'إجازة بدون أجر',
+  half_day_late: 'إذن نص يوم (حضور متأخر)',
+  half_day_early: 'إذن نص يوم (انصراف مبكر)'
 };
 
 export default function LeaveManagement({ currentUser, onPendingCountChange }) {
@@ -35,6 +39,7 @@ export default function LeaveManagement({ currentUser, onPendingCountChange }) {
   const [reqIsPaid, setReqIsPaid] = useState(true);
   const [reqStartDate, setReqStartDate] = useState(todayStr);
   const [reqEndDate, setReqEndDate] = useState(todayStr);
+  const [reqPermMinutes, setReqPermMinutes] = useState(240);
   const [reqReason, setReqReason] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
@@ -104,6 +109,8 @@ export default function LeaveManagement({ currentUser, onPendingCountChange }) {
     if (meta) setReqIsPaid(meta.defaultPaid);
   };
 
+  const isHalfDayType = reqType === 'half_day_late' || reqType === 'half_day_early';
+
   const handleCreateLeave = async (e) => {
     e.preventDefault();
     const targetRepId = isEmployee ? currentUser?.id : reqRepId;
@@ -125,7 +132,8 @@ export default function LeaveManagement({ currentUser, onPendingCountChange }) {
           leave_type: reqType,
           is_paid: reqIsPaid,
           start_date: reqStartDate,
-          end_date: reqEndDate || reqStartDate,
+          end_date: isHalfDayType ? reqStartDate : (reqEndDate || reqStartDate),
+          permission_minutes: isHalfDayType ? Number(reqPermMinutes) || 240 : 0,
           reason: reqReason,
           requested_by_role: currentUser?.role || 'employee'
         })
@@ -435,6 +443,11 @@ export default function LeaveManagement({ currentUser, onPendingCountChange }) {
                     )}
                     <td style={{ padding: '0.8rem', textAlign: 'center' }}>
                       <div style={{ fontWeight: 'bold', color: '#e2e8f0' }}>{LEAVE_LABELS[l.leave_type] || l.leave_type}</div>
+                      {(l.leave_type === 'half_day_late' || l.leave_type === 'half_day_early') && (
+                        <div style={{ fontSize: '0.73rem', color: '#38bdf8', marginTop: '0.15rem' }}>
+                          مدة الإذن: {l.permission_minutes || 240} دقيقة ({((l.permission_minutes || 240) / 60).toFixed(1)} س)
+                        </div>
+                      )}
                       <span style={{
                         display: 'inline-block',
                         marginTop: '0.2rem',
@@ -444,12 +457,14 @@ export default function LeaveManagement({ currentUser, onPendingCountChange }) {
                         background: l.is_paid ? 'rgba(16,185,129,0.15)' : 'rgba(239,68,68,0.15)',
                         color: l.is_paid ? '#4ade80' : '#fca5a5'
                       }}>
-                        {l.is_paid ? 'بأجر (لا تخصم)' : 'بدون أجر (تُخصم)'}
+                        {l.is_paid ? 'بأجر (لا تخصم)' : (l.leave_type === 'half_day_late' || l.leave_type === 'half_day_early') ? 'مخصوم نص يوم' : 'بدون أجر (تُخصم)'}
                       </span>
                     </td>
                     <td style={{ padding: '0.8rem', textAlign: 'center', fontWeight: 'bold', color: '#38bdf8' }}>{l.start_date}</td>
                     <td style={{ padding: '0.8rem', textAlign: 'center', fontWeight: 'bold', color: '#38bdf8' }}>{l.end_date}</td>
-                    <td style={{ padding: '0.8rem', textAlign: 'center', fontWeight: '800', color: '#f8fafc' }}>{l.days_count} يوم</td>
+                    <td style={{ padding: '0.8rem', textAlign: 'center', fontWeight: '800', color: '#f8fafc' }}>
+                      {(l.leave_type === 'half_day_late' || l.leave_type === 'half_day_early') ? 'نص يوم' : `${l.days_count} يوم`}
+                    </td>
                     <td style={{ padding: '0.8rem', color: '#cbd5e1', maxWidth: '220px' }}>
                       <div>{l.reason || '—'}</div>
                       {l.decision_note && (
@@ -541,20 +556,38 @@ export default function LeaveManagement({ currentUser, onPendingCountChange }) {
               {!isEmployee && (
                 <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', cursor: 'pointer', fontSize: '0.88rem', fontWeight: 'bold', color: '#e2e8f0' }}>
                   <input type="checkbox" checked={reqIsPaid} onChange={(e) => setReqIsPaid(e.target.checked)} />
-                  <span>إجازة مدفوعة الأجر (لا تخصم من الراتب)</span>
+                  <span>{isHalfDayType ? 'إذن بأجر (يعفي من خصم التأخير بدون خصم نص يوم)' : 'إجازة مدفوعة الأجر (لا تخصم من الراتب)'}</span>
                 </label>
               )}
 
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
-                <div>
-                  <label style={{ display: 'block', marginBottom: '0.4rem', fontWeight: 'bold', fontSize: '0.85rem', color: '#cbd5e1' }}>من تاريخ:</label>
-                  <input type="date" className="input-field" value={reqStartDate} onChange={(e) => { setReqStartDate(e.target.value); if (reqEndDate < e.target.value) setReqEndDate(e.target.value); }} required style={{ width: '100%', background: '#0f172a', color: '#f8fafc', padding: '0.6rem' }} />
+              {isHalfDayType ? (
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
+                  <div>
+                    <label style={{ display: 'block', marginBottom: '0.4rem', fontWeight: 'bold', fontSize: '0.85rem', color: '#cbd5e1' }}>تاريخ الإذن:</label>
+                    <input type="date" className="input-field" value={reqStartDate} onChange={(e) => { setReqStartDate(e.target.value); setReqEndDate(e.target.value); }} required style={{ width: '100%', background: '#0f172a', color: '#f8fafc', padding: '0.6rem' }} />
+                  </div>
+                  <div>
+                    <label style={{ display: 'block', marginBottom: '0.4rem', fontWeight: 'bold', fontSize: '0.85rem', color: '#cbd5e1' }}>مدة السماح بالإذن:</label>
+                    <select className="input-field" value={reqPermMinutes} onChange={(e) => setReqPermMinutes(Number(e.target.value))} style={{ width: '100%', background: '#0f172a', color: '#f8fafc', padding: '0.6rem' }}>
+                      <option value={120}>ساعتان (120 دقيقة)</option>
+                      <option value={180}>3 ساعات (180 دقيقة)</option>
+                      <option value={240}>4 ساعات - نص يوم (240 دقيقة)</option>
+                      <option value={300}>5 ساعات (300 دقيقة)</option>
+                    </select>
+                  </div>
                 </div>
-                <div>
-                  <label style={{ display: 'block', marginBottom: '0.4rem', fontWeight: 'bold', fontSize: '0.85rem', color: '#cbd5e1' }}>إلى تاريخ:</label>
-                  <input type="date" className="input-field" min={reqStartDate} value={reqEndDate} onChange={(e) => setReqEndDate(e.target.value)} required style={{ width: '100%', background: '#0f172a', color: '#f8fafc', padding: '0.6rem' }} />
+              ) : (
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
+                  <div>
+                    <label style={{ display: 'block', marginBottom: '0.4rem', fontWeight: 'bold', fontSize: '0.85rem', color: '#cbd5e1' }}>من تاريخ:</label>
+                    <input type="date" className="input-field" value={reqStartDate} onChange={(e) => { setReqStartDate(e.target.value); if (reqEndDate < e.target.value) setReqEndDate(e.target.value); }} required style={{ width: '100%', background: '#0f172a', color: '#f8fafc', padding: '0.6rem' }} />
+                  </div>
+                  <div>
+                    <label style={{ display: 'block', marginBottom: '0.4rem', fontWeight: 'bold', fontSize: '0.85rem', color: '#cbd5e1' }}>إلى تاريخ:</label>
+                    <input type="date" className="input-field" min={reqStartDate} value={reqEndDate} onChange={(e) => setReqEndDate(e.target.value)} required style={{ width: '100%', background: '#0f172a', color: '#f8fafc', padding: '0.6rem' }} />
+                  </div>
                 </div>
-              </div>
+              )}
 
               <div>
                 <label style={{ display: 'block', marginBottom: '0.4rem', fontWeight: 'bold', fontSize: '0.85rem', color: '#cbd5e1' }}>سبب الإجازة:</label>
@@ -585,8 +618,8 @@ export default function LeaveManagement({ currentUser, onPendingCountChange }) {
 
             <div style={{ background: 'rgba(255,255,255,0.04)', padding: '0.85rem', borderRadius: '12px', marginBottom: '1rem', fontSize: '0.86rem' }}>
               <div><strong>الموظف:</strong> {decisionTarget.leave.rep_name}</div>
-              <div><strong>الفترة:</strong> من {decisionTarget.leave.start_date} إلى {decisionTarget.leave.end_date} ({decisionTarget.leave.days_count} يوم)</div>
-              <div><strong>النوع:</strong> {LEAVE_LABELS[decisionTarget.leave.leave_type]} ({decisionTarget.leave.is_paid ? 'بأجر - لا تخصم' : 'بدون أجر - تُخصم'})</div>
+              <div><strong>التاريخ / المدة:</strong> {(decisionTarget.leave.leave_type === 'half_day_late' || decisionTarget.leave.leave_type === 'half_day_early') ? `يوم ${decisionTarget.leave.start_date} (إذن ${decisionTarget.leave.permission_minutes || 240} دقيقة)` : `من ${decisionTarget.leave.start_date} إلى ${decisionTarget.leave.end_date} (${decisionTarget.leave.days_count} يوم)`}</div>
+              <div><strong>النوع:</strong> {LEAVE_LABELS[decisionTarget.leave.leave_type]} ({decisionTarget.leave.is_paid ? 'بأجر - لا تخصم' : 'بدون أجر / مخصوم'})</div>
             </div>
 
             <form onSubmit={handleExecuteDecision} style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>

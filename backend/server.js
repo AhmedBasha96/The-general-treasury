@@ -5127,6 +5127,26 @@ app.post('/api/payroll/generate', async (req, res) => {
           absenceDays = absRes.recordset.filter(r => !policyDateSet.has(r.date)).length;
         }
 
+        // Add 0.5 day for each approved unpaid half-day permission in this month (not already marked full absent/policy)
+        const unpaidHalfRes = await transaction.request()
+          .input('repId', sql.Int, rep.id)
+          .input('startD', sql.VarChar, startDateStr)
+          .input('endD', sql.VarChar, inclusiveMonthEndStr)
+          .query(`
+            SELECT start_date
+            FROM leave_requests
+            WHERE rep_id = @repId
+              AND status = 'approved'
+              AND is_paid = 0
+              AND leave_type IN ('half_day_late', 'half_day_early')
+              AND start_date >= @startD AND start_date <= @endD
+          `);
+        for (const uh of unpaidHalfRes.recordset) {
+          if (!policyDateSet.has(uh.start_date)) {
+            absenceDays += 0.5;
+          }
+        }
+
         // Deductions
         const absenceRate = Number(rep.absence_day_rate) > 0 ? Number(rep.absence_day_rate) : (basic > 0 ? basic / 30 : 0);
         const absenceDeduction = absenceDays * absenceRate;
@@ -5159,7 +5179,7 @@ app.post('/api/payroll/generate', async (req, res) => {
           .input('allowances', sql.Decimal(18, 2), allowances)
           .input('commissionAmt', sql.Decimal(18, 2), commissionAmt)
           .input('overtimeAmt', sql.Decimal(18, 2), overtimeAmt)
-          .input('absenceDays', sql.Int, absenceDays)
+          .input('absenceDays', sql.Decimal(8, 1), absenceDays)
           .input('absenceDeduction', sql.Decimal(18, 2), absenceDeduction)
           .input('policyDays', sql.Int, policyDays)
           .input('policyDeduction', sql.Decimal(18, 2), policyDeduction)
@@ -5522,7 +5542,14 @@ app.get('/api/payroll/employee-details/:repId', async (req, res) => {
       : 0;
 
     const absentDatesSet = new Set(attendanceLogs.filter(a => a.status === 'absent' && !policyDateSet.has(a.date)).map(a => a.date));
-    const absenceDays = absentDatesSet.size;
+    let absenceDays = absentDatesSet.size;
+    for (const lv of leavesRes.recordset) {
+      if (lv.status === 'approved' && !lv.is_paid && (lv.leave_type === 'half_day_late' || lv.leave_type === 'half_day_early')) {
+        if (!policyDateSet.has(lv.start_date) && !absentDatesSet.has(lv.start_date)) {
+          absenceDays += 0.5;
+        }
+      }
+    }
     const policyDaysCount = policyDays.length;
 
     const absenceRate = Number(emp.absence_day_rate) > 0 ? Number(emp.absence_day_rate) : (basic > 0 ? basic / 30 : 0);

@@ -1,14 +1,17 @@
 const express = require('express');
 const router = express.Router();
 const { getPool, logAuditLog, sql } = require('../db');
+const attendanceRouter = require('./attendance');
 
 const APP_TIMEZONE = process.env.APP_TIMEZONE || 'Africa/Cairo';
 
 const LEAVE_TYPES = {
-  annual: { label: 'إجازة سنوية', defaultPaid: true },
-  casual: { label: 'إجازة عارضة', defaultPaid: true },
-  sick: { label: 'إجازة مرضية', defaultPaid: true },
-  unpaid: { label: 'إجازة بدون أجر', defaultPaid: false }
+  annual: { label: 'إجازة سنوية', defaultPaid: true, isHalfDay: false },
+  casual: { label: 'إجازة عارضة', defaultPaid: true, isHalfDay: false },
+  sick: { label: 'إجازة مرضية', defaultPaid: true, isHalfDay: false },
+  unpaid: { label: 'إجازة بدون أجر', defaultPaid: false, isHalfDay: false },
+  half_day_late: { label: 'إذن نص يوم (حضور متأخر)', defaultPaid: true, isHalfDay: true },
+  half_day_early: { label: 'إذن نص يوم (انصراف مبكر)', defaultPaid: true, isHalfDay: true }
 };
 
 function getCairoTodayStr() {
@@ -141,7 +144,13 @@ async function getPolicyAbsenceDays(db, { repId = null, startDate = null, endDat
       );
       if (hasValidAttendanceOrExcuse) continue;
 
-      const approvedLeave = empLeaves.find(lv => lv.status === 'approved' && lv.start_date <= d && lv.end_date >= d);
+      const approvedLeave = empLeaves.find(lv =>
+        lv.status === 'approved' &&
+        lv.leave_type !== 'half_day_late' &&
+        lv.leave_type !== 'half_day_early' &&
+        lv.start_date <= d &&
+        lv.end_date >= d
+      );
       if (approvedLeave) continue;
 
       const latestLeave = empLeaves.find(lv => lv.start_date <= d && lv.end_date >= d) || null;
@@ -266,23 +275,29 @@ router.get('/policy-days', async (req, res) => {
   }
 });
 
-// 3. POST /api/leaves - Submit a new leave request (status: pending)
+// 3. POST /api/leaves - Submit a new leave or half-day permission request (status: pending)
 router.post('/', async (req, res) => {
-  const { rep_id, leave_type, is_paid, start_date, end_date, reason, requested_by_role } = req.body;
-  const parsedRepId = parseInt(rep_id, 10);
+  const { rep_id, leave_type, is_paid, start_date, end_date, permission_minutes, reason, requested_by_role } = req.body;
+  const parsedRepId = parseInt(req.params.rep_id || rep_id, 10);
   if (isNaN(parsedRepId)) {
     return res.status(400).json({ error: 'يرجى تحديد الموظف' });
   }
 
   const typeKey = LEAVE_TYPES[leave_type] ? leave_type : 'annual';
-  const paidFlag = is_paid !== undefined ? Boolean(is_paid) : LEAVE_TYPES[typeKey].defaultPaid;
-  const dates = enumerateDates(start_date, end_date || start_date);
+  const typeMeta = LEAVE_TYPES[typeKey];
+  const isHalfDay = Boolean(typeMeta.isHalfDay);
+  const paidFlag = is_paid !== undefined ? Boolean(is_paid) : typeMeta.defaultPaid;
+  const dates = enumerateDates(start_date, isHalfDay ? start_date : (end_date || start_date));
   if (!dates || dates.length === 0) {
     return res.status(400).json({ error: 'تواريخ الإجازة غير صالحة أو تتجاوز 60 يوماً في الطلب الواحد' });
   }
 
   const cleanStart = dates[0];
   const cleanEnd = dates[dates.length - 1];
+  const parsedPermMins = isHalfDay ? (parseInt(permission_minutes, 10) || 240) : 0;
+  if (isHalfDay && (parsedPermMins < 30 || parsedPermMins > 480)) {
+    return res.status(400).json({ error: 'مدة إذن نص اليوم يجب أن تكون بين 30 و 480 دقيقة' });
+  }
 
   try {
     const pool = getPool();
@@ -317,28 +332,32 @@ router.post('/', async (req, res) => {
       .input('startDate', sql.VarChar(20), cleanStart)
       .input('endDate', sql.VarChar(20), cleanEnd)
       .input('daysCount', sql.Int, dates.length)
+      .input('permMinutes', sql.Int, parsedPermMins)
       .input('reason', sql.NVarChar(500), reason ? String(reason).trim() : null)
       .input('requestedByRole', sql.VarChar(30), requested_by_role || req.headers['x-user-role'] || 'employee')
       .query(`
-        INSERT INTO leave_requests (rep_id, leave_type, is_paid, start_date, end_date, days_count, reason, status, requested_by_role, created_at)
+        INSERT INTO leave_requests (rep_id, leave_type, is_paid, start_date, end_date, days_count, permission_minutes, reason, status, requested_by_role, created_at)
         OUTPUT INSERTED.*
-        VALUES (@repId, @leaveType, @isPaid, @startDate, @endDate, @daysCount, @reason, 'pending', @requestedByRole, GETDATE())
+        VALUES (@repId, @leaveType, @isPaid, @startDate, @endDate, @daysCount, @permMinutes, @reason, 'pending', @requestedByRole, GETDATE())
       `);
 
     try {
-      await logAuditLog(req, 'تقديم طلب إجازة', 'leave_request', insRes.recordset[0].id, {
+      await logAuditLog(req, isHalfDay ? 'تقديم طلب إذن نص يوم' : 'تقديم طلب إجازة', 'leave_request', insRes.recordset[0].id, {
         rep_name: repCheck.recordset[0].name,
         leave_type: typeKey,
         is_paid: paidFlag,
         start_date: cleanStart,
         end_date: cleanEnd,
-        days_count: dates.length
+        days_count: dates.length,
+        permission_minutes: parsedPermMins
       });
     } catch {}
 
     res.status(201).json({
       success: true,
-      message: `تم إرسال طلب الإجازة (${dates.length} يوم) وبانتظار موافقة المدير`,
+      message: isHalfDay
+        ? `تم إرسال طلب ${typeMeta.label} ليوم ${cleanStart} وبانتظار موافقة المدير`
+        : `تم إرسال طلب الإجازة (${dates.length} يوم) وبانتظار موافقة المدير`,
       leave: insRes.recordset[0]
     });
   } catch (error) {
@@ -410,8 +429,43 @@ router.post('/:id/approve', async (req, res) => {
           WHERE id = @id
         `);
 
-      const targetAttStatus = leave.is_paid ? 'excused' : 'absent';
+      const isHalfDayPerm = Boolean(LEAVE_TYPES[leave.leave_type] && LEAVE_TYPES[leave.leave_type].isHalfDay);
       const typeLabel = (LEAVE_TYPES[leave.leave_type] && LEAVE_TYPES[leave.leave_type].label) || 'إجازة';
+
+      if (isHalfDayPerm) {
+        // Half-day permission keeps actual check_in/check_out punches and recalculates delay against permission_minutes
+        const zkCode = leave.rep_zk_user_id || leave.rep_code || String(leave.rep_id);
+        const permNote = `${typeLabel} معتمد (${leave.is_paid ? 'بأجر - يغطي التأخير/الانصراف' : 'خصم نص يوم من الراتب'})`;
+        await transaction.request()
+          .input('repId', sql.Int, leave.rep_id)
+          .input('zkCode', sql.VarChar(50), zkCode)
+          .input('dateStr', sql.VarChar(20), leave.start_date)
+          .input('permNote', sql.NVarChar(500), permNote)
+          .query(`
+            UPDATE attendance_logs
+            SET notes = CASE WHEN notes IS NULL OR LTRIM(RTRIM(notes)) = '' THEN @permNote ELSE notes + N' | ' + @permNote END
+            WHERE date = @dateStr AND (rep_id = @repId OR zk_user_id = @zkCode)
+          `);
+        await attendanceRouter.recalculateAttendanceForRep(transaction, leave.rep_id);
+        await transaction.commit();
+
+        try {
+          await logAuditLog(req, 'الموافقة على إذن نص يوم', 'leave_request', leaveId, {
+            rep_name: leave.rep_name,
+            leave_type: leave.leave_type,
+            date: leave.start_date,
+            permission_minutes: leave.permission_minutes,
+            is_paid: Boolean(leave.is_paid)
+          });
+        } catch {}
+
+        return res.json({
+          success: true,
+          message: `تمت الموافقة على ${typeLabel} لـ (${leave.rep_name}) يوم ${leave.start_date} وإعادة احتساب البصمة بنجاح`
+        });
+      }
+
+      const targetAttStatus = leave.is_paid ? 'excused' : 'absent';
       const leaveNote = `${typeLabel} معتمدة (${leave.is_paid ? 'بأجر - لا تخصم' : 'بدون أجر - تُخصم'})`;
       const zkCode = leave.rep_zk_user_id || leave.rep_code || String(leave.rep_id);
 
@@ -555,7 +609,7 @@ router.delete('/:id', async (req, res) => {
     const pool = getPool();
     const leaveRes = await pool.request()
       .input('id', sql.Int, leaveId)
-      .query('SELECT id, rep_id, status, start_date, end_date FROM leave_requests WHERE id = @id');
+      .query('SELECT id, rep_id, leave_type, status, start_date, end_date FROM leave_requests WHERE id = @id');
 
     if (leaveRes.recordset.length === 0) {
       return res.status(404).json({ error: 'الطلب غير موجود' });
@@ -569,16 +623,20 @@ router.delete('/:id', async (req, res) => {
 
     await pool.request().input('id', sql.Int, leaveId).query('DELETE FROM leave_requests WHERE id = @id');
 
-    // Clean up auto-generated leave attendance rows if manager deleted an approved leave
+    // Clean up auto-generated leave attendance rows or recalculate half-day permission logs
     if (leave.status === 'approved') {
-      await pool.request()
-        .input('repId', sql.Int, leave.rep_id)
-        .input('startD', sql.VarChar(20), leave.start_date)
-        .input('endD', sql.VarChar(20), leave.end_date)
-        .query(`
-          DELETE FROM attendance_logs
-          WHERE rep_id = @repId AND date >= @startD AND date <= @endD AND device_name = N'نظام الإجازات'
-        `);
+      if (leave.leave_type === 'half_day_late' || leave.leave_type === 'half_day_early') {
+        await attendanceRouter.recalculateAttendanceForRep(pool, leave.rep_id);
+      } else {
+        await pool.request()
+          .input('repId', sql.Int, leave.rep_id)
+          .input('startD', sql.VarChar(20), leave.start_date)
+          .input('endD', sql.VarChar(20), leave.end_date)
+          .query(`
+            DELETE FROM attendance_logs
+            WHERE rep_id = @repId AND date >= @startD AND date <= @endD AND device_name = N'نظام الإجازات'
+          `);
+      }
     }
 
     res.json({ success: true, message: 'تم إلغاء طلب الإجازة بنجاح' });
