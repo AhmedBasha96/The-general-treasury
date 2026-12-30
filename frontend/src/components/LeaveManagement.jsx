@@ -19,8 +19,9 @@ export default function LeaveManagement({ currentUser, onPendingCountChange }) {
   const isManager = currentUser?.role === 'manager';
 
   const [leaves, setLeaves] = useState([]);
+  const [policyDays, setPolicyDays] = useState([]);
   const [reps, setReps] = useState([]);
-  const [statusFilter, setStatusFilter] = useState(isEmployee ? 'all' : 'pending');
+  const [statusFilter, setStatusFilter] = useState(isEmployee ? 'policy' : 'pending');
   const [searchQuery, setSearchQuery] = useState('');
   const [loading, setLoading] = useState(false);
   const [notice, setNotice] = useState(null);
@@ -46,19 +47,28 @@ export default function LeaveManagement({ currentUser, onPendingCountChange }) {
     setLoading(true);
     try {
       const params = new URLSearchParams();
+      const policyParams = new URLSearchParams();
       if (isEmployee && currentUser?.id) {
         params.append('rep_id', currentUser.id);
+        policyParams.append('rep_id', currentUser.id);
       }
-      if (statusFilter !== 'all') {
+      if (statusFilter !== 'all' && statusFilter !== 'policy') {
         params.append('status', statusFilter);
       }
       params.append('t', Date.now());
-      const res = await fetch(`/api/leaves?${params.toString()}`);
-      if (res.ok) {
-        const list = await res.json();
-        setLeaves(list);
+      policyParams.append('t', Date.now());
+
+      const [leavesRes, policyRes] = await Promise.all([
+        fetch(`/api/leaves?${params.toString()}`),
+        fetch(`/api/leaves/policy-days?${policyParams.toString()}`)
+      ]);
+      if (leavesRes.ok) {
+        setLeaves(await leavesRes.json());
       }
-      if (!isEmployee && typeof onPendingCountChange === 'function') {
+      if (policyRes.ok) {
+        setPolicyDays(await policyRes.json());
+      }
+      if (typeof onPendingCountChange === 'function') {
         onPendingCountChange();
       }
     } catch (err) {
@@ -208,6 +218,26 @@ export default function LeaveManagement({ currentUser, onPendingCountChange }) {
 
   const pendingCount = leaves.filter(l => l.status === 'pending').length;
   const approvedCount = leaves.filter(l => l.status === 'approved').length;
+  const filteredPolicyDays = policyDays.filter(p => {
+    if (!searchQuery.trim()) return true;
+    const q = searchQuery.trim().toLowerCase();
+    return (
+      (p.rep_name && p.rep_name.toLowerCase().includes(q)) ||
+      (p.rep_code && String(p.rep_code).toLowerCase().includes(q)) ||
+      (p.date && p.date.includes(q))
+    );
+  });
+  const unrequestedPolicyCount = policyDays.filter(p => p.leave_status !== 'pending').length;
+
+  const openLeaveModalForDay = (repId, dateStr) => {
+    setReqRepId(String(repId || currentUser?.id || ''));
+    setReqType('annual');
+    setReqIsPaid(true);
+    setReqStartDate(dateStr);
+    setReqEndDate(dateStr);
+    setReqReason('طلب إجازة عن يوم غياب (لائحة)');
+    setShowRequestModal(true);
+  };
 
   return (
     <div style={{ padding: '1rem', direction: 'rtl' }}>
@@ -247,15 +277,35 @@ export default function LeaveManagement({ currentUser, onPendingCountChange }) {
         </div>
       )}
 
+      {unrequestedPolicyCount > 0 && (
+        <div style={{ background: 'rgba(239,68,68,0.14)', border: '1px solid rgba(239,68,68,0.45)', color: '#fecaca', padding: '0.85rem 1.25rem', borderRadius: '14px', fontSize: '0.9rem', fontWeight: 'bold', marginBottom: '1.25rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem' }}>
+          <span>
+            {isEmployee
+              ? `🚨 تنبيه: لديك (${unrequestedPolicyCount}) يوم/أيام بدون حضور مسجلة عليك «لائحة» لعدم تقديم طلب إجازة — قدم طلب إجازة لإزالتها بعد موافقة المدير.`
+              : `🚨 يوجد (${policyDays.length}) يوم غياب بدون طلب إجازة معتمد («لائحة») للموظفين في الشهر الحالي (منها ${unrequestedPolicyCount} بدون تقديم طلب).`}
+          </span>
+          {statusFilter !== 'policy' && (
+            <button
+              type="button"
+              onClick={() => setStatusFilter('policy')}
+              style={{ padding: '0.4rem 0.85rem', background: '#dc2626', color: '#fff', border: 'none', borderRadius: '8px', fontWeight: 'bold', cursor: 'pointer', fontSize: '0.82rem' }}
+            >
+              عرض أيام اللائحة
+            </button>
+          )}
+        </div>
+      )}
+
       {/* Filter Tabs */}
       <div style={{ background: 'var(--bg-primary, #0f172a)', padding: '1.25rem', borderRadius: '20px', border: '1px solid var(--border-color, #334155)' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem', marginBottom: '1.25rem' }}>
           <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
             {[
+              { id: 'policy', label: `🚨 أيام اللائحة (${policyDays.length})` },
               { id: 'pending', label: `⏳ بانتظار الموافقة${statusFilter === 'all' ? ` (${pendingCount})` : ''}` },
               { id: 'approved', label: `✅ المعتمدة${statusFilter === 'all' ? ` (${approvedCount})` : ''}` },
               { id: 'rejected', label: '❌ المرفوضة' },
-              { id: 'all', label: '📋 الكل' }
+              { id: 'all', label: '📋 كل الطلبات' }
             ].map(tab => (
               <button
                 key={tab.id}
@@ -267,7 +317,7 @@ export default function LeaveManagement({ currentUser, onPendingCountChange }) {
                   border: 'none',
                   fontWeight: 'bold',
                   cursor: 'pointer',
-                  background: statusFilter === tab.id ? '#2563eb' : '#1e293b',
+                  background: statusFilter === tab.id ? (tab.id === 'policy' ? '#dc2626' : '#2563eb') : '#1e293b',
                   color: '#fff',
                   fontSize: '0.85rem'
                 }}
@@ -281,7 +331,7 @@ export default function LeaveManagement({ currentUser, onPendingCountChange }) {
             <input
               type="text"
               className="input-field"
-              placeholder="🔍 بحث باسم الموظف أو السبب..."
+              placeholder="🔍 بحث باسم الموظف أو التاريخ..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               style={{ minWidth: '220px', background: '#1e293b', color: '#f8fafc', padding: '0.5rem 0.75rem' }}
@@ -290,7 +340,73 @@ export default function LeaveManagement({ currentUser, onPendingCountChange }) {
         </div>
 
         {loading ? (
-          <div style={{ padding: '2.5rem', textAlign: 'center', color: '#94a3b8' }}>جاري تحميل طلبات الإجازات... ⏳</div>
+          <div style={{ padding: '2.5rem', textAlign: 'center', color: '#94a3b8' }}>جاري تحميل البيانات... ⏳</div>
+        ) : statusFilter === 'policy' ? (
+          filteredPolicyDays.length === 0 ? (
+            <div style={{ padding: '2.5rem', textAlign: 'center', color: '#4ade80', fontWeight: 'bold' }}>
+              ✅ لا توجد أيام «لائحة» (غياب بدون طلب إجازة) مسجلة حالياً!
+            </div>
+          ) : (
+            <div style={{ overflowX: 'auto', borderRadius: '14px', border: '1px solid #334155' }}>
+              <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'right', fontSize: '0.88rem' }}>
+                <thead>
+                  <tr style={{ background: '#1e293b', color: '#f8fafc', borderBottom: '2px solid #334155' }}>
+                    {!isEmployee && <th style={{ padding: '0.85rem' }}>الموظف</th>}
+                    <th style={{ padding: '0.85rem', textAlign: 'center' }}>تاريخ الغياب</th>
+                    <th style={{ padding: '0.85rem', textAlign: 'center' }}>حالة اللائحة</th>
+                    <th style={{ padding: '0.85rem', textAlign: 'center' }}>الإجراء المطلوب</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {filteredPolicyDays.map((p, idx) => (
+                    <tr key={`${p.rep_id}-${p.date}-${idx}`} style={{ borderBottom: '1px solid #334155', background: idx % 2 === 0 ? 'rgba(239,68,68,0.04)' : 'transparent' }}>
+                      {!isEmployee && (
+                        <td style={{ padding: '0.8rem' }}>
+                          <div style={{ fontWeight: '800', color: '#f8fafc' }}>{p.rep_name}</div>
+                          <div style={{ fontSize: '0.75rem', color: '#94a3b8' }}>كود: {p.rep_code}</div>
+                        </td>
+                      )}
+                      <td style={{ padding: '0.8rem', textAlign: 'center', fontWeight: '900', color: '#fca5a5' }}>{p.date}</td>
+                      <td style={{ padding: '0.8rem', textAlign: 'center' }}>
+                        {p.leave_status === 'pending' ? (
+                          <span style={{ padding: '0.25rem 0.7rem', borderRadius: '10px', fontSize: '0.78rem', fontWeight: '800', background: 'rgba(245,158,11,0.16)', color: '#fbbf24' }}>
+                            ⏳ تم تقديم طلب — بانتظار موافقة المدير لرفع اللائحة
+                          </span>
+                        ) : p.leave_status === 'rejected' ? (
+                          <span style={{ padding: '0.25rem 0.7rem', borderRadius: '10px', fontSize: '0.78rem', fontWeight: '800', background: 'rgba(239,68,68,0.18)', color: '#f87171' }}>
+                            🚨 لائحة (تم رفض الطلب السابق — يُخصم كلائحة)
+                          </span>
+                        ) : (
+                          <span style={{ padding: '0.25rem 0.7rem', borderRadius: '10px', fontSize: '0.78rem', fontWeight: '800', background: 'rgba(239,68,68,0.18)', color: '#f87171' }}>
+                            🚨 نازل عليه لائحة — لم يُقدّم طلب إجازة
+                          </span>
+                        )}
+                      </td>
+                      <td style={{ padding: '0.8rem', textAlign: 'center' }}>
+                        {p.leave_status === 'pending' ? (
+                          <button
+                            type="button"
+                            onClick={() => setStatusFilter('pending')}
+                            style={{ padding: '0.35rem 0.75rem', borderRadius: '8px', border: 'none', background: '#d97706', color: '#fff', fontWeight: 'bold', fontSize: '0.78rem', cursor: 'pointer' }}
+                          >
+                            {isManager ? '📋 مراجعة الطلب المعلق' : '⏳ متابعة الطلب'}
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => openLeaveModalForDay(p.rep_id, p.date)}
+                            style={{ padding: '0.35rem 0.85rem', borderRadius: '8px', border: 'none', background: '#2563eb', color: '#fff', fontWeight: 'bold', fontSize: '0.78rem', cursor: 'pointer' }}
+                          >
+                            📝 تقديم طلب إجازة لهذا اليوم
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )
         ) : filteredLeaves.length === 0 ? (
           <div style={{ padding: '2.5rem', textAlign: 'center', color: '#94a3b8' }}>لا توجد طلبات إجازة في هذا القسم.</div>
         ) : (

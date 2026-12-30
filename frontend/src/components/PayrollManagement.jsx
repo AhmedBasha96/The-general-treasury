@@ -282,6 +282,7 @@ export default function PayrollManagement({ currentUser, banks = [], onRefreshDa
         <td style="border:1px solid #cbd5e1;padding:8px;text-align:center;color:blue">+${Number(item.allowances).toFixed(2)}</td>
         <td style="border:1px solid #cbd5e1;padding:8px;text-align:center;color:green">+${Number(item.commission_amount).toFixed(2)}</td>
         <td style="border:1px solid #cbd5e1;padding:8px;text-align:center;color:red">-${Number(item.absence_deduction + item.late_deduction).toFixed(2)}</td>
+        <td style="border:1px solid #cbd5e1;padding:8px;text-align:center;color:red">-${Number(item.policy_deduction || 0).toFixed(2)}</td>
         <td style="border:1px solid #cbd5e1;padding:8px;text-align:center;color:orange">-${Number(item.loan_deduction).toFixed(2)}</td>
         <td style="border:1px solid #cbd5e1;padding:8px;text-align:center;color:green">+${Number(item.bonus_amount).toFixed(2)}</td>
         <td style="border:1px solid #cbd5e1;padding:8px;text-align:center;color:red">-${Number(item.other_deduction).toFixed(2)}</td>
@@ -311,6 +312,7 @@ export default function PayrollManagement({ currentUser, banks = [], onRefreshDa
               <th>البدلات</th>
               <th>العمولة</th>
               <th>خصم البصمة</th>
+              <th>خصم لائحة</th>
               <th>قسط السلفة</th>
               <th>مكافأة</th>
               <th>خصم آخر</th>
@@ -698,6 +700,7 @@ export default function PayrollManagement({ currentUser, banks = [], onRefreshDa
                         <th>البدلات</th>
                         <th>العمولة</th>
                         <th>خصم البصمة/الغياب</th>
+                        <th>خصم لائحة</th>
                         <th>قسط السلفة</th>
                         <th>مكافأة (+)</th>
                         <th>خصم آخر (-)</th>
@@ -732,6 +735,13 @@ export default function PayrollManagement({ currentUser, banks = [], onRefreshDa
                               {Number(item.absence_deduction + item.late_deduction) > 0 ? (
                                 <span style={{ color: 'var(--danger)', fontWeight: 600 }}>
                                   -{Number(item.absence_deduction + item.late_deduction).toLocaleString()}
+                                </span>
+                              ) : '—'}
+                            </td>
+                            <td>
+                              {Number(item.policy_deduction || 0) > 0 ? (
+                                <span style={{ color: '#f43f5e', fontWeight: 700 }} title={`${item.policy_days || 0} يوم بدون طلب إجازة`}>
+                                  -{Number(item.policy_deduction).toLocaleString()} ({item.policy_days || 0} ي)
                                 </span>
                               ) : '—'}
                             </td>
@@ -788,11 +798,12 @@ export default function PayrollManagement({ currentUser, banks = [], onRefreshDa
                           {/* EXPANDABLE ROW DETAILS */}
                           {expandedItemId === item.id && (
                             <tr>
-                              <td colSpan="12" style={{ padding: '1.25rem', background: 'rgba(15, 23, 42, 0.4)', borderTop: '1px dashed var(--border-color)', borderBottom: '2px solid var(--border-color)' }}>
+                              <td colSpan="13" style={{ padding: '1.25rem', background: 'rgba(15, 23, 42, 0.4)', borderTop: '1px dashed var(--border-color)', borderBottom: '2px solid var(--border-color)' }}>
                                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '1rem', fontSize: '0.85rem' }}>
                                   <div style={{ background: 'rgba(255,255,255,0.02)', padding: '0.75rem', borderRadius: '8px', border: '1px solid var(--border-color)' }}>
                                     <strong style={{ color: 'var(--primary)', display: 'block', marginBottom: '0.4rem' }}>🕒 سجل الحضور والبصمة:</strong>
                                     <div>أيام الغياب: {item.absence_days} يوم ({Number(item.absence_deduction).toLocaleString()} ج.م)</div>
+                                    <div>أيام اللائحة (بدون طلب إجازة): {item.policy_days || 0} يوم ({Number(item.policy_deduction || 0).toLocaleString()} ج.م)</div>
                                     <div>دقائق التأخير: {item.late_minutes} دقيقة ({Number(item.late_deduction).toLocaleString()} ج.م)</div>
                                   </div>
 
@@ -1055,6 +1066,16 @@ export default function PayrollManagement({ currentUser, banks = [], onRefreshDa
                     onChange={(e) => setEditingProfile({ ...editingProfile, absence_day_rate: e.target.value })}
                   />
                 </div>
+                <div className="form-group">
+                  <label>⚖️ خصم يوم اللائحة / غياب بدون طلب إجازة (ج.م)</label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    placeholder="تلقائي: ضعف اليوم"
+                    value={editingProfile.policy_day_rate ?? ''}
+                    onChange={(e) => setEditingProfile({ ...editingProfile, policy_day_rate: e.target.value })}
+                  />
+                </div>
               </div>
 
               <div className="form-group" style={{ marginBottom: '1.5rem' }}>
@@ -1249,6 +1270,9 @@ export default function PayrollManagement({ currentUser, banks = [], onRefreshDa
                 )}
                 {Number(printingPayslip.absence_deduction) > 0 && (
                   <tr style={{ color: '#dc2626' }}><td style={{ padding: '8px' }}>خصم الغياب ({printingPayslip.absence_days} يوم)</td><td style={{ padding: '8px', textAlign: 'center', fontWeight: 'bold' }}>-{Number(printingPayslip.absence_deduction).toLocaleString()}</td></tr>
+                )}
+                {Number(printingPayslip.policy_deduction || 0) > 0 && (
+                  <tr style={{ color: '#be123c' }}><td style={{ padding: '8px' }}>خصم لائحة - غياب بدون طلب إجازة ({printingPayslip.policy_days || 0} يوم)</td><td style={{ padding: '8px', textAlign: 'center', fontWeight: 'bold' }}>-{Number(printingPayslip.policy_deduction).toLocaleString()}</td></tr>
                 )}
                 {Number(printingPayslip.late_deduction) > 0 && (
                   <tr style={{ color: '#dc2626' }}><td style={{ padding: '8px' }}>خصم التأخيرات ({printingPayslip.late_minutes} دقيقة)</td><td style={{ padding: '8px', textAlign: 'center', fontWeight: 'bold' }}>-{Number(printingPayslip.late_deduction).toLocaleString()}</td></tr>

@@ -864,6 +864,7 @@ ${tx.notes ? `<div class="notes-box"><strong>ملاحظات:</strong>${tx.notes}
   const [repsSubTab, setRepsSubTab] = useState('delegates');
   const [showCarModal, setShowCarModal] = useState(false);
   const [pendingLeavesCount, setPendingLeavesCount] = useState(0);
+  const [repPolicyCount, setRepPolicyCount] = useState(0);
 
   const loadPendingLeavesCount = async () => {
     try {
@@ -874,6 +875,19 @@ ${tx.notes ? `<div class="notes-box"><strong>ملاحظات:</strong>${tx.notes}
       }
     } catch (err) {
       console.error('Failed to load pending leaves count:', err);
+    }
+  };
+
+  const loadRepPolicyCount = async (repId) => {
+    if (!repId) return;
+    try {
+      const res = await fetch(`/api/leaves/policy-days?rep_id=${repId}&t=${Date.now()}`);
+      if (res.ok) {
+        const list = await res.json();
+        setRepPolicyCount(list.filter(p => p.leave_status !== 'pending').length);
+      }
+    } catch (err) {
+      console.error('Failed to load rep policy count:', err);
     }
   };
 
@@ -1148,6 +1162,7 @@ ${tx.notes ? `<div class="notes-box"><strong>ملاحظات:</strong>${tx.notes}
         loadRepLedger();
         loadBanks();
         loadCarsList();
+        loadRepPolicyCount(currentUser.id);
       } else {
         loadDashboard();
         loadReps();
@@ -1207,6 +1222,7 @@ ${tx.notes ? `<div class="notes-box"><strong>ملاحظات:</strong>${tx.notes}
         loadRepLedger();
         loadBanks();
         loadCarsList();
+        loadRepPolicyCount(currentUser.id);
       } else {
         loadDashboard();
         loadTransactions();
@@ -2918,9 +2934,19 @@ ${tx.notes ? `<div class="notes-box"><strong>ملاحظات:</strong>${tx.notes}
               </button>
               <button
                 className={`sidebar-tab-btn ${activeTab === 'rep-leaves' ? 'active' : ''}`}
-                onClick={() => { setActiveTab('rep-leaves'); setMobileMenuOpen(false); }}
+                onClick={() => { setActiveTab('rep-leaves'); loadRepPolicyCount(currentUser.id); setMobileMenuOpen(false); }}
               >
-                <span>🏖️ إجازاتي (طلب إجازة)</span>
+                <span>🏖️ إجازاتي / اللائحة</span>
+                {repPolicyCount > 0 && (
+                  <span style={{
+                    background: '#dc2626', color: '#fff',
+                    fontSize: '0.75rem', fontWeight: 'bold',
+                    padding: '0.15rem 0.45rem', borderRadius: '50px',
+                    marginRight: 'auto'
+                  }}>
+                    {repPolicyCount} لائحة
+                  </span>
+                )}
               </button>
             </>
           ) : (
@@ -5920,7 +5946,7 @@ ${tx.notes ? `<div class="notes-box"><strong>ملاحظات:</strong>${tx.notes}
 
           {/* EMPLOYEE LEAVES TAB (Representative / Driver) */}
           {activeTab === 'rep-leaves' && currentUser.role === 'representative' && (
-            <LeaveManagement currentUser={currentUser} />
+            <LeaveManagement currentUser={currentUser} onPendingCountChange={() => loadRepPolicyCount(currentUser.id)} />
           )}
 
           {/* NEW TRANSACTION TAB */}

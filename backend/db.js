@@ -919,6 +919,27 @@ async function createTables() {
             FOREIGN KEY (rep_id) REFERENCES representatives(id) ON DELETE CASCADE
           );
         END
+
+        -- Migration: Add policy deduction columns (لائحة - خصم الغياب بدون طلب إجازة)
+        IF NOT EXISTS (SELECT * FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'employee_salary_profiles' AND COLUMN_NAME = 'policy_day_rate')
+        BEGIN
+          ALTER TABLE employee_salary_profiles ADD policy_day_rate DECIMAL(18,2) DEFAULT 0;
+        END
+
+        IF NOT EXISTS (SELECT * FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'payroll_runs' AND COLUMN_NAME = 'total_policy_deductions')
+        BEGIN
+          ALTER TABLE payroll_runs ADD total_policy_deductions DECIMAL(18,2) DEFAULT 0;
+        END
+
+        IF NOT EXISTS (SELECT * FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'payroll_items' AND COLUMN_NAME = 'policy_days')
+        BEGIN
+          ALTER TABLE payroll_items ADD policy_days INT DEFAULT 0;
+        END
+
+        IF NOT EXISTS (SELECT * FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'payroll_items' AND COLUMN_NAME = 'policy_deduction')
+        BEGIN
+          ALTER TABLE payroll_items ADD policy_deduction DECIMAL(18,2) DEFAULT 0;
+        END
       `);
 
     console.log('Database tables verified/created (including ZKTeco Attendance, Audit Logs & Loans).');

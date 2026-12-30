@@ -4886,6 +4886,7 @@ app.get('/api/payroll/profiles', async (req, res) => {
         ISNULL(p.commission_rate, 0) AS commission_rate,
         ISNULL(p.overtime_hourly_rate, 0) AS overtime_hourly_rate,
         ISNULL(p.absence_day_rate, 0) AS absence_day_rate,
+        ISNULL(p.policy_day_rate, 0) AS policy_day_rate,
         p.notes, p.updated_at
       FROM representatives r
       LEFT JOIN employee_salary_profiles p ON r.id = p.rep_id
@@ -4902,7 +4903,7 @@ app.get('/api/payroll/profiles', async (req, res) => {
 app.post('/api/payroll/profiles', async (req, res) => {
   const {
     rep_id, basic_salary, transport_allowance, housing_allowance,
-    other_allowance, commission_rate, overtime_hourly_rate, absence_day_rate, notes
+    other_allowance, commission_rate, overtime_hourly_rate, absence_day_rate, policy_day_rate, notes
   } = req.body;
 
   if (!rep_id) {
@@ -4925,6 +4926,7 @@ app.post('/api/payroll/profiles', async (req, res) => {
         .input('commissionRate', sql.Decimal(5, 2), Number(commission_rate) || 0)
         .input('overtimeRate', sql.Decimal(18, 2), Number(overtime_hourly_rate) || 0)
         .input('absenceRate', sql.Decimal(18, 2), Number(absence_day_rate) || 0)
+        .input('policyRate', sql.Decimal(18, 2), Number(policy_day_rate) || 0)
         .input('notes', sql.NVarChar, notes || null)
         .query(`
           UPDATE employee_salary_profiles
@@ -4935,6 +4937,7 @@ app.post('/api/payroll/profiles', async (req, res) => {
               commission_rate = @commissionRate,
               overtime_hourly_rate = @overtimeRate,
               absence_day_rate = @absenceRate,
+              policy_day_rate = @policyRate,
               notes = @notes,
               updated_at = GETDATE()
           WHERE rep_id = @repId
@@ -4949,14 +4952,15 @@ app.post('/api/payroll/profiles', async (req, res) => {
         .input('commissionRate', sql.Decimal(5, 2), Number(commission_rate) || 0)
         .input('overtimeRate', sql.Decimal(18, 2), Number(overtime_hourly_rate) || 0)
         .input('absenceRate', sql.Decimal(18, 2), Number(absence_day_rate) || 0)
+        .input('policyRate', sql.Decimal(18, 2), Number(policy_day_rate) || 0)
         .input('notes', sql.NVarChar, notes || null)
         .query(`
           INSERT INTO employee_salary_profiles (
             rep_id, basic_salary, transport_allowance, housing_allowance, 
-            other_allowance, commission_rate, overtime_hourly_rate, absence_day_rate, notes
+            other_allowance, commission_rate, overtime_hourly_rate, absence_day_rate, policy_day_rate, notes
           ) VALUES (
             @repId, @basicSalary, @transportAllowance, @housingAllowance, 
-            @otherAllowance, @commissionRate, @overtimeRate, @absenceRate, @notes
+            @otherAllowance, @commissionRate, @overtimeRate, @absenceRate, @policyRate, @notes
           )
         `);
     }
@@ -5036,7 +5040,8 @@ app.post('/api/payroll/generate', async (req, res) => {
                ISNULL(p.other_allowance, 0) AS other_allowance,
                ISNULL(p.commission_rate, 0) AS commission_rate,
                ISNULL(p.overtime_hourly_rate, 0) AS overtime_hourly_rate,
-               ISNULL(p.absence_day_rate, 0) AS absence_day_rate
+               ISNULL(p.absence_day_rate, 0) AS absence_day_rate,
+               ISNULL(p.policy_day_rate, 0) AS policy_day_rate
         FROM representatives r
         LEFT JOIN employee_salary_profiles p ON r.id = p.rep_id
         ORDER BY r.code ASC
@@ -5047,8 +5052,13 @@ app.post('/api/payroll/generate', async (req, res) => {
       let totalCommissionsSum = 0;
       let totalOvertimeSum = 0;
       let totalDeductionsSum = 0;
+      let totalPolicyDeductionsSum = 0;
       let totalLoanDeductionsSum = 0;
       let totalNetSalarySum = 0;
+
+      // Inclusive end date string for this month (e.g. 2026-12-31)
+      const lastDayObj = new Date(Date.UTC(y, m, 0));
+      const inclusiveMonthEndStr = `${lastDayObj.getUTCFullYear()}-${String(lastDayObj.getUTCMonth() + 1).padStart(2, '0')}-${String(lastDayObj.getUTCDate()).padStart(2, '0')}`;
 
       for (const rep of repsRes.recordset) {
         const basic = Number(rep.basic_salary) || 0;
@@ -5069,10 +5079,18 @@ app.post('/api/payroll/generate', async (req, res) => {
         const totalSales = Number(depositsRes.recordset[0].total) || 0;
         const commissionAmt = (totalSales * (Number(rep.commission_rate) || 0)) / 100;
 
-        // Calculate attendance stats
+        // Calculate attendance stats & unexcused "لائحة" policy days
         let lateMins = 0;
         let absenceDays = 0;
         let overtimeAmt = 0;
+        const policyList = await leavesRouter.getPolicyAbsenceDays(transaction, {
+          repId: rep.id,
+          startDate: startDateStr,
+          endDate: inclusiveMonthEndStr
+        });
+        const policyDateSet = new Set(policyList.map(p => p.date));
+        const policyDays = policyList.length;
+
         if (rep.zk_user_id || rep.id) {
           const attRes = await transaction.request()
             .input('repId', sql.Int, rep.id)
@@ -5082,23 +5100,38 @@ app.post('/api/payroll/generate', async (req, res) => {
             .query(`
               SELECT 
                 ISNULL(SUM(ISNULL(late_minutes, 0) + ISNULL(early_leave_minutes, 0)), 0) AS total_late,
-                ISNULL(SUM(ISNULL(overtime_minutes, 0)), 0) AS total_overtime,
-                COUNT(CASE WHEN status = 'absent' THEN 1 END) AS total_absent
+                ISNULL(SUM(ISNULL(overtime_minutes, 0)), 0) AS total_overtime
               FROM attendance_logs
               WHERE (rep_id = @repId OR (zk_user_id = @zkId AND @zkId <> ''))
                 AND date >= @startD AND date < @endD
             `);
           lateMins = Number(attRes.recordset[0]?.total_late) || 0;
           const overtimeMins = Number(attRes.recordset[0]?.total_overtime) || 0;
-          absenceDays = Number(attRes.recordset[0]?.total_absent) || 0;
           if (Number(rep.overtime_hourly_rate) > 0 && overtimeMins > 0) {
             overtimeAmt = (overtimeMins / 60) * Number(rep.overtime_hourly_rate);
           }
+
+          // Count approved-unpaid or explicit absent days that aren't already counted in policyDays
+          const absRes = await transaction.request()
+            .input('repId', sql.Int, rep.id)
+            .input('zkId', sql.VarChar, rep.zk_user_id || '')
+            .input('startD', sql.VarChar, startDateStr)
+            .input('endD', sql.VarChar, endDateStr)
+            .query(`
+              SELECT DISTINCT date
+              FROM attendance_logs
+              WHERE (rep_id = @repId OR (zk_user_id = @zkId AND @zkId <> ''))
+                AND date >= @startD AND date < @endD
+                AND status = 'absent'
+            `);
+          absenceDays = absRes.recordset.filter(r => !policyDateSet.has(r.date)).length;
         }
 
         // Deductions
         const absenceRate = Number(rep.absence_day_rate) > 0 ? Number(rep.absence_day_rate) : (basic > 0 ? basic / 30 : 0);
         const absenceDeduction = absenceDays * absenceRate;
+        const policyRate = Number(rep.policy_day_rate) > 0 ? Number(rep.policy_day_rate) : (absenceRate * 2);
+        const policyDeduction = policyDays * policyRate;
         const lateDeduction = (lateMins / 60) * (basic > 0 ? (basic / 30 / 8) : 0);
 
         // Loan installment deduction for this month
@@ -5115,7 +5148,7 @@ app.post('/api/payroll/generate', async (req, res) => {
           `);
         const loanDeduction = Number(loanRes.recordset[0]?.total_installment) || 0;
 
-        const totalDeductionForRep = absenceDeduction + lateDeduction + loanDeduction;
+        const totalDeductionForRep = absenceDeduction + policyDeduction + lateDeduction + loanDeduction;
         const netSalary = Math.max(0, (basic + allowances + commissionAmt + overtimeAmt) - totalDeductionForRep);
 
         // Insert payroll item
@@ -5128,6 +5161,8 @@ app.post('/api/payroll/generate', async (req, res) => {
           .input('overtimeAmt', sql.Decimal(18, 2), overtimeAmt)
           .input('absenceDays', sql.Int, absenceDays)
           .input('absenceDeduction', sql.Decimal(18, 2), absenceDeduction)
+          .input('policyDays', sql.Int, policyDays)
+          .input('policyDeduction', sql.Decimal(18, 2), policyDeduction)
           .input('lateMins', sql.Int, lateMins)
           .input('lateDeduction', sql.Decimal(18, 2), lateDeduction)
           .input('loanDeduction', sql.Decimal(18, 2), loanDeduction)
@@ -5137,11 +5172,11 @@ app.post('/api/payroll/generate', async (req, res) => {
           .query(`
             INSERT INTO payroll_items (
               payroll_run_id, rep_id, basic_salary, allowances, commission_amount, overtime_amount,
-              absence_days, absence_deduction, late_minutes, late_deduction, loan_deduction,
+              absence_days, absence_deduction, policy_days, policy_deduction, late_minutes, late_deduction, loan_deduction,
               other_deduction, bonus_amount, net_salary, status
             ) VALUES (
               @runId, @repId, @basicSalary, @allowances, @commissionAmt, @overtimeAmt,
-              @absenceDays, @absenceDeduction, @lateMins, @lateDeduction, @loanDeduction,
+              @absenceDays, @absenceDeduction, @policyDays, @policyDeduction, @lateMins, @lateDeduction, @loanDeduction,
               @otherDeduction, @bonusAmount, @netSalary, 'pending'
             )
           `);
@@ -5150,7 +5185,8 @@ app.post('/api/payroll/generate', async (req, res) => {
         totalAllowancesSum += allowances;
         totalCommissionsSum += commissionAmt;
         totalOvertimeSum += overtimeAmt;
-        totalDeductionsSum += (absenceDeduction + lateDeduction);
+        totalDeductionsSum += (absenceDeduction + policyDeduction + lateDeduction);
+        totalPolicyDeductionsSum += policyDeduction;
         totalLoanDeductionsSum += loanDeduction;
         totalNetSalarySum += netSalary;
       }
@@ -5163,6 +5199,7 @@ app.post('/api/payroll/generate', async (req, res) => {
         .input('totalCommissions', sql.Decimal(18, 2), totalCommissionsSum)
         .input('totalOvertime', sql.Decimal(18, 2), totalOvertimeSum)
         .input('totalDeductions', sql.Decimal(18, 2), totalDeductionsSum)
+        .input('totalPolicyDeductions', sql.Decimal(18, 2), totalPolicyDeductionsSum)
         .input('totalLoanDeductions', sql.Decimal(18, 2), totalLoanDeductionsSum)
         .input('totalNetSalary', sql.Decimal(18, 2), totalNetSalarySum)
         .query(`
@@ -5172,6 +5209,7 @@ app.post('/api/payroll/generate', async (req, res) => {
               total_commissions = @totalCommissions,
               total_overtime = @totalOvertime,
               total_deductions = @totalDeductions,
+              total_policy_deductions = @totalPolicyDeductions,
               total_loan_deductions = @totalLoanDeductions,
               total_net_salary = @totalNetSalary
           WHERE id = @runId
@@ -5269,7 +5307,7 @@ app.put('/api/payroll/items/:id', async (req, res) => {
 
     const netSalary = Math.max(0,
       (Number(item.basic_salary) + Number(item.allowances) + Number(item.commission_amount) + Number(item.overtime_amount) + bonus) -
-      (Number(item.absence_deduction) + Number(item.late_deduction) + Number(item.loan_deduction) + otherDed)
+      (Number(item.absence_deduction) + (Number(item.policy_deduction) || 0) + Number(item.late_deduction) + Number(item.loan_deduction) + otherDed)
     );
 
     await pool.request()
@@ -5294,7 +5332,7 @@ app.put('/api/payroll/items/:id', async (req, res) => {
       .query(`
         UPDATE payroll_runs
         SET total_net_salary = (SELECT ISNULL(SUM(net_salary), 0) FROM payroll_items WHERE payroll_run_id = @runId),
-            total_deductions = (SELECT ISNULL(SUM(absence_deduction + late_deduction + other_deduction), 0) FROM payroll_items WHERE payroll_run_id = @runId)
+            total_deductions = (SELECT ISNULL(SUM(absence_deduction + ISNULL(policy_deduction, 0) + late_deduction + other_deduction), 0) FROM payroll_items WHERE payroll_run_id = @runId)
         WHERE id = @runId
       `);
 

@@ -2,12 +2,166 @@ const express = require('express');
 const router = express.Router();
 const { getPool, logAuditLog, sql } = require('../db');
 
+const APP_TIMEZONE = process.env.APP_TIMEZONE || 'Africa/Cairo';
+
 const LEAVE_TYPES = {
   annual: { label: 'إجازة سنوية', defaultPaid: true },
   casual: { label: 'إجازة عارضة', defaultPaid: true },
   sick: { label: 'إجازة مرضية', defaultPaid: true },
   unpaid: { label: 'إجازة بدون أجر', defaultPaid: false }
 };
+
+function getCairoTodayStr() {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: APP_TIMEZONE,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit'
+  }).formatToParts(new Date());
+  const map = Object.fromEntries(parts.map(p => [p.type, p.value]));
+  return `${map.year}-${map.month}-${map.day}`;
+}
+
+function getPreviousDateStr(dateStr) {
+  const dt = parseIsoDateOnly(dateStr);
+  if (!dt) return dateStr;
+  const prev = new Date(dt.getTime() - 24 * 3600 * 1000);
+  const y = prev.getUTCFullYear();
+  const m = String(prev.getUTCMonth() + 1).padStart(2, '0');
+  const d = String(prev.getUTCDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+// Compute unexcused absence ("لائحة") workdays where an employee missed work without an approved leave request
+async function getPolicyAbsenceDays(db, { repId = null, startDate = null, endDate = null } = {}) {
+  const todayStr = getCairoTodayStr();
+  const yesterdayStr = getPreviousDateStr(todayStr);
+
+  const defaultStart = `${todayStr.slice(0, 7)}-01`;
+  const rangeStart = parseIsoDateOnly(startDate) ? startDate.trim() : defaultStart;
+  const rawEnd = parseIsoDateOnly(endDate) ? endDate.trim() : yesterdayStr;
+  const rangeEnd = rawEnd <= yesterdayStr ? rawEnd : yesterdayStr;
+
+  if (rangeEnd < rangeStart) return [];
+
+  // 1. Active company workdays in range (days with at least one check-in punch; automatically skips Fridays/holidays)
+  const activeDaysRes = await db.request()
+    .input('startD', sql.VarChar(20), rangeStart)
+    .input('endD', sql.VarChar(20), rangeEnd)
+    .query(`
+      SELECT DISTINCT date
+      FROM attendance_logs
+      WHERE date >= @startD AND date <= @endD
+        AND status IN ('present', 'late')
+    `);
+  const activeWorkdays = activeDaysRes.recordset.map(r => r.date).sort();
+
+  // 2. Fetch tracked employees and their earliest punch date
+  const empReq = db.request();
+  let empFilter = `
+    WHERE (
+      (r.zk_user_id IS NOT NULL AND LTRIM(RTRIM(r.zk_user_id)) <> '')
+      OR EXISTS (
+        SELECT 1 FROM attendance_logs al
+        WHERE al.rep_id = r.id OR al.zk_user_id = r.zk_user_id OR al.zk_user_id = r.code
+      )
+    )
+  `;
+  if (repId) {
+    empReq.input('repId', sql.Int, parseInt(repId, 10));
+    empFilter = 'WHERE r.id = @repId';
+  }
+
+  const empsRes = await empReq.query(`
+    SELECT
+      r.id, r.name, r.code, r.classification, r.zk_user_id, r.created_at,
+      (
+        SELECT MIN(al.date)
+        FROM attendance_logs al
+        WHERE al.rep_id = r.id
+           OR (r.zk_user_id IS NOT NULL AND r.zk_user_id <> '' AND al.zk_user_id = r.zk_user_id)
+           OR al.zk_user_id = r.code
+      ) AS first_log_date
+    FROM representatives r
+    ${empFilter}
+    ORDER BY r.name ASC
+  `);
+  const employees = empsRes.recordset;
+  if (employees.length === 0) return [];
+
+  // 3. Fetch attendance logs and leave requests in range
+  const attReq = db.request()
+    .input('startD', sql.VarChar(20), rangeStart)
+    .input('endD', sql.VarChar(20), rangeEnd);
+  const attLogsRes = await attReq.query(`
+    SELECT id, rep_id, zk_user_id, date, status, device_name
+    FROM attendance_logs
+    WHERE date >= @startD AND date <= @endD
+  `);
+
+  const leaveReq = db.request()
+    .input('startD', sql.VarChar(20), rangeStart)
+    .input('endD', sql.VarChar(20), rangeEnd);
+  const leavesRes = await leaveReq.query(`
+    SELECT id, rep_id, leave_type, is_paid, start_date, end_date, status, created_at
+    FROM leave_requests
+    WHERE start_date <= @endD AND end_date >= @startD
+    ORDER BY created_at DESC
+  `);
+
+  const result = [];
+
+  for (const emp of employees) {
+    const empZk = emp.zk_user_id ? String(emp.zk_user_id).trim() : '';
+    const empCode = emp.code ? String(emp.code).trim() : '';
+    const createdStr = emp.created_at ? new Date(emp.created_at).toISOString().slice(0, 10) : rangeStart;
+    const empStartDate = emp.first_log_date || createdStr;
+
+    const empLogs = attLogsRes.recordset.filter(l =>
+      l.rep_id === emp.id ||
+      (empZk && l.zk_user_id === empZk) ||
+      (empCode && !empZk && l.zk_user_id === empCode)
+    );
+    const empLeaves = leavesRes.recordset.filter(lv => lv.rep_id === emp.id);
+
+    const candidateDates = new Set(activeWorkdays);
+    for (const l of empLogs) {
+      if (l.status === 'policy') candidateDates.add(l.date);
+    }
+
+    const sortedDates = Array.from(candidateDates).sort();
+    for (const d of sortedDates) {
+      const dayLogs = empLogs.filter(l => l.date === d);
+      const hasExplicitPolicy = dayLogs.some(l => l.status === 'policy');
+
+      if (!hasExplicitPolicy && d < empStartDate) continue;
+
+      const hasValidAttendanceOrExcuse = dayLogs.some(l =>
+        l.status === 'present' || l.status === 'late' || l.status === 'excused'
+      );
+      if (hasValidAttendanceOrExcuse) continue;
+
+      const approvedLeave = empLeaves.find(lv => lv.status === 'approved' && lv.start_date <= d && lv.end_date >= d);
+      if (approvedLeave) continue;
+
+      const latestLeave = empLeaves.find(lv => lv.start_date <= d && lv.end_date >= d) || null;
+
+      result.push({
+        rep_id: emp.id,
+        rep_name: emp.name,
+        rep_code: emp.code,
+        rep_classification: emp.classification,
+        date: d,
+        leave_request_id: latestLeave ? latestLeave.id : null,
+        leave_status: latestLeave ? latestLeave.status : null,
+        leave_type: latestLeave ? latestLeave.leave_type : null,
+        source: hasExplicitPolicy ? 'marked' : 'missing_punch'
+      });
+    }
+  }
+
+  return result.sort((a, b) => (b.date.localeCompare(a.date)) || a.rep_name.localeCompare(b.rep_name));
+}
 
 function parseIsoDateOnly(str) {
   if (!str || typeof str !== 'string') return null;
@@ -92,6 +246,23 @@ router.get('/pending-count', async (req, res) => {
   } catch (error) {
     console.error('Error counting pending leaves:', error);
     res.status(500).json({ error: 'فشل جلب عدد الإجازات المعلقة' });
+  }
+});
+
+// 2.1 GET /api/leaves/policy-days - List unexcused missing workdays ("لائحة") until employee submits & gets leave approved
+router.get('/policy-days', async (req, res) => {
+  const { rep_id, start_date, end_date } = req.query;
+  try {
+    const pool = getPool();
+    const days = await getPolicyAbsenceDays(pool, {
+      repId: rep_id || null,
+      startDate: start_date || null,
+      endDate: end_date || null
+    });
+    res.json(days);
+  } catch (error) {
+    console.error('Error fetching policy days:', error);
+    res.status(500).json({ error: 'فشل جلب أيام اللائحة والغياب بدون طلب' });
   }
 });
 
@@ -416,5 +587,8 @@ router.delete('/:id', async (req, res) => {
     res.status(500).json({ error: 'فشل حذف طلب الإجازة' });
   }
 });
+
+router.getPolicyAbsenceDays = getPolicyAbsenceDays;
+router.getCairoTodayStr = getCairoTodayStr;
 
 module.exports = router;
