@@ -243,6 +243,7 @@ export default function EmployeeSalaryDetails({ repId, initialYear, initialMonth
                   <thead>
                     <tr style={{ background: '#1e293b', color: '#cbd5e1', position: 'sticky', top: 0 }}>
                       <th style={{ padding: '0.6rem' }}>التاريخ</th>
+                      <th style={{ padding: '0.6rem' }}>المكان / البصمة</th>
                       <th style={{ padding: '0.6rem' }}>الحضور</th>
                       <th style={{ padding: '0.6rem' }}>الانصراف</th>
                       <th style={{ padding: '0.6rem' }}>تأخير</th>
@@ -256,6 +257,9 @@ export default function EmployeeSalaryDetails({ repId, initialYear, initialMonth
                     {details.attendanceLogs.map(log => (
                       <tr key={log.id} style={{ borderBottom: '1px solid #334155' }}>
                         <td style={{ padding: '0.55rem', fontWeight: 'bold' }}>{log.date}</td>
+                        <td style={{ padding: '0.55rem', color: '#38bdf8', fontWeight: 'bold' }}>
+                          {log.work_zone_name || log.device_name || '—'}
+                        </td>
                         <td style={{ padding: '0.55rem', color: '#38bdf8' }}>
                           {log.check_in ? new Date(log.check_in).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' }) : '—'}
                         </td>

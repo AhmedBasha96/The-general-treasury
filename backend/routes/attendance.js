@@ -347,7 +347,8 @@ router.get('/', async (req, res) => {
 
     const result = await request.query(`
       SELECT 
-        a.id, a.rep_id, a.zk_user_id, a.date, a.check_in, a.check_out, a.status, a.late_minutes, a.early_leave_minutes, a.overtime_minutes, a.device_name, a.notes, a.created_at,
+        a.id, a.rep_id, a.zk_user_id, a.date, a.check_in, a.check_out, a.status, a.late_minutes, a.early_leave_minutes, a.overtime_minutes, a.device_name, a.notes, a.work_zone_id, a.checkin_method, a.created_at,
+        wz.name AS work_zone_name,
         r.name AS rep_name, r.code AS rep_code, r.type AS rep_type, r.classification AS rep_classification, r.phone AS rep_phone,
         r.attendance_mode AS rep_attendance_mode, r.work_start_time AS rep_work_start_time, r.work_end_time AS rep_work_end_time, r.grace_minutes AS rep_grace_minutes,
         du.device_user_name
@@ -358,6 +359,7 @@ router.get('/', async (req, res) => {
         WHERE id = a.rep_id OR zk_user_id = a.zk_user_id OR code = a.zk_user_id
         ORDER BY CASE WHEN id = a.rep_id THEN 0 WHEN zk_user_id = a.zk_user_id THEN 1 ELSE 2 END, id ASC
       ) r
+      LEFT JOIN work_zones wz ON a.work_zone_id = wz.id
       LEFT JOIN zk_device_users du ON du.zk_user_id = a.zk_user_id
       ${where}
       ORDER BY a.check_in DESC
@@ -879,7 +881,26 @@ router.get('/my-daily-checkins/:rep_id', async (req, res) => {
   }
 });
 
-// 11.1 GET /api/attendance/my-gps-status/:rep_id - Assigned GPS zone & schedule for employee portal
+// Helper: fetch all active GPS work zones assigned to an employee (rep_work_zones union primary assigned_work_zone_id)
+async function getEmployeeAssignedZones(db, rep) {
+  if (!rep || !rep.id) return [];
+  const res = await db.request()
+    .input('repId', sql.Int, rep.id)
+    .input('primaryZoneId', sql.Int, rep.assigned_work_zone_id || null)
+    .query(`
+      SELECT DISTINCT wz.*
+      FROM work_zones wz
+      WHERE wz.is_active = 1
+        AND (
+          wz.id IN (SELECT work_zone_id FROM rep_work_zones WHERE rep_id = @repId)
+          OR (@primaryZoneId IS NOT NULL AND wz.id = @primaryZoneId)
+        )
+      ORDER BY wz.name ASC
+    `);
+  return res.recordset;
+}
+
+// 11.1 GET /api/attendance/my-gps-status/:rep_id - Assigned GPS zone(s) & schedule for employee portal
 router.get('/my-gps-status/:rep_id', async (req, res) => {
   const parsedRepId = parseInt(req.params.rep_id, 10);
   if (isNaN(parsedRepId)) {
@@ -894,17 +915,23 @@ router.get('/my-gps-status/:rep_id', async (req, res) => {
           r.id, r.name, r.code, r.classification, r.assigned_work_zone_id, r.allow_multi_location,
           ISNULL(r.attendance_mode, 'checkin_only') AS attendance_mode,
           ISNULL(r.work_start_time, '08:00') AS work_start_time,
-          ISNULL(r.work_end_time, '17:00') AS work_end_time,
-          wz.id AS zone_id, wz.name AS zone_name, wz.latitude AS zone_lat, wz.longitude AS zone_lng,
-          wz.radius_meters AS zone_radius, wz.address_description AS zone_address
+          ISNULL(r.work_end_time, '17:00') AS work_end_time
         FROM representatives r
-        LEFT JOIN work_zones wz ON r.assigned_work_zone_id = wz.id AND wz.is_active = 1
         WHERE r.id = @repId
       `);
     if (repRes.recordset.length === 0) {
       return res.status(404).json({ error: 'الموظف غير موجود' });
     }
     const r = repRes.recordset[0];
+    const assignedZones = await getEmployeeAssignedZones(pool, r);
+    const mappedZones = assignedZones.map(z => ({
+      id: z.id,
+      name: z.name,
+      latitude: z.latitude,
+      longitude: z.longitude,
+      radius_meters: z.radius_meters,
+      address_description: z.address_description
+    }));
     res.json({
       id: r.id,
       name: r.name,
@@ -912,14 +939,8 @@ router.get('/my-gps-status/:rep_id', async (req, res) => {
       work_start_time: r.work_start_time,
       work_end_time: r.work_end_time,
       allow_multi_location: Boolean(r.allow_multi_location),
-      assigned_zone: r.zone_id ? {
-        id: r.zone_id,
-        name: r.zone_name,
-        latitude: r.zone_lat,
-        longitude: r.zone_lng,
-        radius_meters: r.zone_radius,
-        address_description: r.zone_address
-      } : null
+      assigned_zones: mappedZones,
+      assigned_zone: mappedZones[0] || null
     });
   } catch (error) {
     console.error('Error fetching GPS status:', error);
@@ -963,32 +984,30 @@ router.post('/mobile-checkin', async (req, res) => {
       }
     }
 
-    // Respect explicit assigned_work_zone_id unless allow_multi_location is explicitly enabled
+    // Respect explicit assigned zones unless allow_multi_location is explicitly enabled
     const isMultiLocationAgent = Boolean(matchedRep && matchedRep.allow_multi_location);
+    const assignedZones = (matchedRep && !isMultiLocationAgent) ? await getEmployeeAssignedZones(pool, matchedRep) : [];
 
     // Fetch allowed work zones
-    let zonesQuery = 'SELECT * FROM work_zones WHERE is_active = 1';
-    let reqObj = pool.request();
-
-    // If specific target work_zone_id was selected by user
+    let zones = [];
     if (work_zone_id) {
       const parsedZoneId = parseInt(work_zone_id, 10);
       if (isNaN(parsedZoneId)) {
         return res.status(400).json({ error: 'معرف نطاق العمل غير صالح' });
       }
-      if (matchedRep && matchedRep.assigned_work_zone_id && !isMultiLocationAgent && parsedZoneId !== matchedRep.assigned_work_zone_id) {
+      if (matchedRep && !isMultiLocationAgent && assignedZones.length > 0 && !assignedZones.some(z => z.id === parsedZoneId)) {
         return res.status(403).json({ error: '❌ غير مسموح لك بتسجيل الحضور خارج نطاق العمل المخصص لك' });
       }
-      zonesQuery += ' AND id = @explicitZoneId';
-      reqObj.input('explicitZoneId', sql.Int, parsedZoneId);
-    } else if (matchedRep && matchedRep.assigned_work_zone_id && !isMultiLocationAgent) {
-      // Single-location fixed employee restricted ONLY to assigned zone
-      zonesQuery += ' AND id = @assignedZoneId';
-      reqObj.input('assignedZoneId', sql.Int, matchedRep.assigned_work_zone_id);
+      const zRes = await pool.request()
+        .input('explicitZoneId', sql.Int, parsedZoneId)
+        .query('SELECT * FROM work_zones WHERE is_active = 1 AND id = @explicitZoneId');
+      zones = zRes.recordset;
+    } else if (matchedRep && !isMultiLocationAgent && assignedZones.length > 0) {
+      zones = assignedZones;
+    } else {
+      const zRes = await pool.request().query('SELECT * FROM work_zones WHERE is_active = 1');
+      zones = zRes.recordset;
     }
-
-    const zonesRes = await reqObj.query(zonesQuery);
-    let zones = zonesRes.recordset;
 
     if (zones.length === 0) {
       if (work_zone_id) {
@@ -1024,9 +1043,9 @@ router.post('/mobile-checkin', async (req, res) => {
     }
 
     if (!matchedZone) {
-      const isSpecificAssigned = Boolean(matchedRep && matchedRep.assigned_work_zone_id && !isMultiLocationAgent);
+      const isSpecificAssigned = Boolean(matchedRep && !isMultiLocationAgent && assignedZones.length > 0);
       const errorMsg = isSpecificAssigned
-        ? `❌ أنت خارج نطاق العمل المخصص لك! نطاق عملك المعتمد هو (${closestZoneName})، وموقعك الحالي يبعد ${closestDistance} متر عنه.`
+        ? `❌ أنت خارج نطاق العمل المخصص لك! أقرب موقع معتمد لك هو (${closestZoneName})، وموقعك الحالي يبعد ${closestDistance} متر عنه.`
         : `❌ أنت خارج نطاق العمل المسموح به! أقرب موقع لك هو (${closestZoneName}) وموقعك الحالي يبعد ${closestDistance} متر عنه.`;
 
       return res.status(403).json({
@@ -1052,7 +1071,7 @@ router.post('/mobile-checkin', async (req, res) => {
         .input('repId', sql.Int, targetRepId)
         .input('dateStr', sql.VarChar, dateStr)
         .query(`
-          SELECT TOP 1 id, check_in, status
+          SELECT TOP 1 id, check_in, status, device_name
           FROM attendance_logs
           WHERE rep_id = @repId AND date = @dateStr AND status IN ('present', 'late')
           ORDER BY id ASC
@@ -1067,6 +1086,10 @@ router.post('/mobile-checkin', async (req, res) => {
           matchedRep,
           perms
         );
+        const existingDevice = existingRow.device_name || '';
+        const updatedDevice = existingDevice.includes('انصراف:')
+          ? existingDevice
+          : `${existingDevice || '📍 بصمة موقع'} | انصراف: ${matchedZone.name}`;
         await pool.request()
           .input('id', sql.Int, existingRow.id)
           .input('check_out', sql.DateTime, checkInDate)
@@ -1074,13 +1097,15 @@ router.post('/mobile-checkin', async (req, res) => {
           .input('late_minutes', sql.Int, lateMinutes)
           .input('early_leave_minutes', sql.Int, earlyLeaveMinutes)
           .input('overtime_minutes', sql.Int, overtimeMinutes)
+          .input('device_name', sql.NVarChar, updatedDevice)
           .query(`
             UPDATE attendance_logs
             SET check_out = @check_out,
                 status = @status,
                 late_minutes = @late_minutes,
                 early_leave_minutes = @early_leave_minutes,
-                overtime_minutes = @overtime_minutes
+                overtime_minutes = @overtime_minutes,
+                device_name = @device_name
             WHERE id = @id
           `);
 

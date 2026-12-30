@@ -2428,19 +2428,56 @@ const handleGetReps = async (req, res) => {
       GROUP BY r.id, r.code, r.name, r.phone, r.type, r.classification, r.zk_user_id, r.agency_id, r.supervisor_id, r.assigned_work_zone_id, r.allow_multi_location, r.attendance_mode, r.work_start_time, r.work_end_time, r.grace_minutes, r.created_at, a.name, a.code, s.name, s.code, wz.name
       ORDER BY r.name
     `);
-    res.json(result.recordset);
+    const repZonesRes = await pool.request().query(`
+      SELECT rwz.rep_id, rwz.work_zone_id, wz.name AS zone_name
+      FROM rep_work_zones rwz
+      JOIN work_zones wz ON rwz.work_zone_id = wz.id AND wz.is_active = 1
+      ORDER BY wz.name ASC
+    `);
+    const zoneMap = {};
+    for (const row of repZonesRes.recordset) {
+      if (!zoneMap[row.rep_id]) zoneMap[row.rep_id] = [];
+      zoneMap[row.rep_id].push({ id: row.work_zone_id, name: row.zone_name });
+    }
+
+    const enrichedReps = result.recordset.map(r => {
+      const multi = zoneMap[r.id] || [];
+      const ids = multi.map(z => z.id);
+      const names = multi.map(z => z.name);
+      if (r.assigned_work_zone_id && !ids.includes(r.assigned_work_zone_id)) {
+        ids.unshift(r.assigned_work_zone_id);
+        if (r.assigned_work_zone_name) names.unshift(r.assigned_work_zone_name);
+      }
+      return {
+        ...r,
+        assigned_work_zone_ids: ids,
+        assigned_work_zone_names: names
+      };
+    });
+
+    res.json(enrichedReps);
   } catch (error) {
     console.error('Error fetching representatives:', error);
     res.status(500).json({ error: 'حدث خطأ أثناء جلب بيانات المناديب' });
   }
 };
 
+function parseZoneIdsInput(zoneIdsArr, singleZoneId) {
+  const raw = Array.isArray(zoneIdsArr) ? zoneIdsArr : (singleZoneId ? [singleZoneId] : []);
+  const set = new Set();
+  for (const val of raw) {
+    const n = parseInt(val, 10);
+    if (!isNaN(n) && n > 0) set.add(n);
+  }
+  return Array.from(set);
+}
+
 app.get('/api/reps', handleGetReps);
 app.get('/api/representatives', handleGetReps);
 
 // 3. POST /api/reps (Add new representative mapped to agency & work zone)
 app.post('/api/reps', async (req, res) => {
-  const { code, name, phone, type, classification, zk_user_id, agency_id, supervisor_id, assigned_work_zone_id, allow_multi_location, password, attendance_mode, work_start_time, work_end_time, grace_minutes } = req.body;
+  const { code, name, phone, type, classification, zk_user_id, agency_id, supervisor_id, assigned_work_zone_id, assigned_work_zone_ids, allow_multi_location, password, attendance_mode, work_start_time, work_end_time, grace_minutes } = req.body;
 
   const repClassification = classification || 'retail_rep';
   const isRep = (repClassification === 'retail_rep' || repClassification === 'wholesale_rep');
@@ -2496,10 +2533,11 @@ app.post('/api/reps', async (req, res) => {
       hashedPassword = bcrypt.hashSync(password, 10);
     }
 
-    const zoneId = assigned_work_zone_id ? parseInt(assigned_work_zone_id) : null;
+    const zoneIds = parseZoneIdsInput(assigned_work_zone_ids, assigned_work_zone_id);
+    const zoneId = zoneIds[0] || null;
     const isMultiLoc = (allow_multi_location !== undefined)
       ? (allow_multi_location ? 1 : 0)
-      : (!zoneId && (repClassification === 'driver' || repClassification === 'retail_rep' || repClassification === 'wholesale_rep') ? 1 : 0);
+      : (zoneIds.length === 0 && (repClassification === 'driver' || repClassification === 'retail_rep' || repClassification === 'wholesale_rep') ? 1 : 0);
     const repAgencyId = (agency_id && agency_id !== '') ? parseInt(agency_id) : null;
     const cleanZkId = zk_user_id ? String(zk_user_id).trim() : null;
     const attMode = attendance_mode === 'checkin_checkout' ? 'checkin_checkout' : 'checkin_only';
@@ -2537,6 +2575,14 @@ app.post('/api/reps', async (req, res) => {
       `);
 
     const newRepId = insertRepRes.recordset[0]?.id;
+    if (newRepId && zoneIds.length > 0) {
+      for (const zId of zoneIds) {
+        await pool.request()
+          .input('repId', sql.Int, newRepId)
+          .input('zId', sql.Int, zId)
+          .query('INSERT INTO rep_work_zones (rep_id, work_zone_id) VALUES (@repId, @zId)');
+      }
+    }
     if (newRepId && cleanZkId) {
       await pool.request()
         .input('repId', sql.Int, newRepId)
@@ -2558,24 +2604,28 @@ app.put('/api/reps/:id', async (req, res) => {
   if (isNaN(repId)) {
     return res.status(400).json({ error: 'معرف الموظف غير صالح' });
   }
-  const { name, phone, agency_id, supervisor_id, assigned_work_zone_id, allow_multi_location, classification, type, zk_user_id, attendance_mode, work_start_time, work_end_time, grace_minutes } = req.body;
+  const { name, phone, agency_id, supervisor_id, assigned_work_zone_id, assigned_work_zone_ids, allow_multi_location, classification, type, zk_user_id, attendance_mode, work_start_time, work_end_time, grace_minutes } = req.body;
   if (!name || !String(name).trim()) {
     return res.status(400).json({ error: 'اسم الموظف مطلوب' });
   }
 
   try {
     const pool = getPool();
-    const zoneId = assigned_work_zone_id ? parseInt(assigned_work_zone_id) : null;
+    const zonesProvided = assigned_work_zone_ids !== undefined || assigned_work_zone_id !== undefined;
     const repCls = classification || 'retail_rep';
     const currentRepResult = await pool.request()
       .input('repId', sql.Int, repId)
-      .query('SELECT code, classification, zk_user_id, allow_multi_location, attendance_mode, work_start_time, work_end_time, grace_minutes FROM representatives WHERE id = @repId');
+      .query('SELECT code, classification, zk_user_id, assigned_work_zone_id, allow_multi_location, attendance_mode, work_start_time, work_end_time, grace_minutes FROM representatives WHERE id = @repId');
 
     if (currentRepResult.recordset.length === 0) {
       return res.status(404).json({ error: 'الموظف غير موجود' });
     }
 
     const existingRep = currentRepResult.recordset[0];
+    const zoneIds = zonesProvided
+      ? parseZoneIdsInput(assigned_work_zone_ids, assigned_work_zone_id)
+      : null;
+    const zoneId = zonesProvided ? (zoneIds[0] || null) : existingRep.assigned_work_zone_id;
     const isMultiLoc = (allow_multi_location !== undefined)
       ? (allow_multi_location ? 1 : 0)
       : (existingRep.allow_multi_location ? 1 : 0);
@@ -2635,6 +2685,16 @@ app.put('/api/reps/:id', async (req, res) => {
             grace_minutes = @grace_minutes
         WHERE id = @repId
       `);
+
+    if (zonesProvided) {
+      await pool.request().input('repId', sql.Int, repId).query('DELETE FROM rep_work_zones WHERE rep_id = @repId');
+      for (const zId of zoneIds) {
+        await pool.request()
+          .input('repId', sql.Int, repId)
+          .input('zId', sql.Int, zId)
+          .query('INSERT INTO rep_work_zones (rep_id, work_zone_id) VALUES (@repId, @zId)');
+      }
+    }
 
     if (cleanZkId) {
       await pool.request()
@@ -5441,11 +5501,12 @@ app.get('/api/payroll/employee-details/:repId', async (req, res) => {
       .input('startD', sql.VarChar(20), startDateStr)
       .input('endD', sql.VarChar(20), endDateStr)
       .query(`
-        SELECT id, date, check_in, check_out, status, late_minutes, early_leave_minutes, overtime_minutes, device_name, notes
-        FROM attendance_logs
-        WHERE (rep_id = @repId OR (@zkId <> '' AND zk_user_id = @zkId))
-          AND date >= @startD AND date < @endD
-        ORDER BY date DESC, check_in DESC
+        SELECT a.id, a.date, a.check_in, a.check_out, a.status, a.late_minutes, a.early_leave_minutes, a.overtime_minutes, a.device_name, a.notes, wz.name AS work_zone_name
+        FROM attendance_logs a
+        LEFT JOIN work_zones wz ON a.work_zone_id = wz.id
+        WHERE (a.rep_id = @repId OR (@zkId <> '' AND a.zk_user_id = @zkId))
+          AND a.date >= @startD AND a.date < @endD
+        ORDER BY a.date DESC, a.check_in DESC
       `);
     const attendanceLogs = attLogsRes.recordset;
 

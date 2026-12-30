@@ -102,11 +102,15 @@ export default function MobileGpsCheckin({ currentUser }) {
           <div style={{ background: 'rgba(15,23,42,0.6)', border: '1px solid #334155', borderRadius: '14px', padding: '0.8rem 1rem', marginBottom: '1.25rem', fontSize: '0.86rem', color: '#cbd5e1' }}>
             {gpsStatus.allow_multi_location ? (
               <span>🗺️ النطاق المسموح: <strong>مواقع وفروع الشركة المعتمدة</strong></span>
-            ) : gpsStatus.assigned_zone ? (
-              <span>
-                🎯 الموقع المحدد لك: <strong style={{ color: '#38bdf8' }}>{gpsStatus.assigned_zone.name}</strong>{' '}
-                <span style={{ color: '#4ade80' }}>(قطر {gpsStatus.assigned_zone.radius_meters} متر)</span>
-              </span>
+            ) : Array.isArray(gpsStatus.assigned_zones) && gpsStatus.assigned_zones.length > 0 ? (
+              <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'center', gap: '0.45rem', alignItems: 'center' }}>
+                <span>🎯 الأماكن المحددة لك:</span>
+                {gpsStatus.assigned_zones.map(z => (
+                  <span key={z.id} style={{ background: 'rgba(56,189,248,0.14)', border: '1px solid rgba(56,189,248,0.35)', padding: '0.2rem 0.6rem', borderRadius: '8px', color: '#38bdf8', fontWeight: 'bold' }}>
+                    📍 {z.name} <span style={{ color: '#4ade80', fontSize: '0.78rem' }}>({z.radius_meters}م)</span>
+                  </span>
+                ))}
+              </div>
             ) : (
               <span>📍 النطاق المسموح: <strong>موقع الشركة المعتمد</strong></span>
             )}

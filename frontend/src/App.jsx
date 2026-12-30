@@ -1044,7 +1044,23 @@ ${tx.notes ? `<div class="notes-box"><strong>ملاحظات:</strong>${tx.notes}
   const [supervisorSuccess, setSupervisorSuccess] = useState('');
 
   // New Representative Form State
-  const [newRep, setNewRep] = useState({ code: '', name: '', phone: '', type: 'retail', classification: 'retail_rep', zk_user_id: '', agency_id: '', supervisor_id: '', assigned_work_zone_id: '', attendance_mode: 'checkin_only', work_start_time: '08:00', work_end_time: '17:00', grace_minutes: 0, password: '' });
+  const [newRep, setNewRep] = useState({ code: '', name: '', phone: '', type: 'retail', classification: 'retail_rep', zk_user_id: '', agency_id: '', supervisor_id: '', assigned_work_zone_id: '', assigned_work_zone_ids: [], allow_multi_location: false, attendance_mode: 'checkin_only', work_start_time: '08:00', work_end_time: '17:00', grace_minutes: 0, password: '' });
+  const toggleZoneInSelection = (obj, zoneId) => {
+    const baseIds = Array.isArray(obj.assigned_work_zone_ids)
+      ? obj.assigned_work_zone_ids
+      : (obj.assigned_work_zone_id ? [Number(obj.assigned_work_zone_id)] : []);
+    const numId = Number(zoneId);
+    const exists = baseIds.includes(numId);
+    const nextIds = exists ? baseIds.filter(id => id !== numId) : [...baseIds, numId];
+    return {
+      assigned_work_zone_ids: nextIds,
+      assigned_work_zone_id: nextIds[0] ? String(nextIds[0]) : '',
+      allow_multi_location: nextIds.length > 0 ? false : obj.allow_multi_location
+    };
+  };
+  const getSelectedZoneIds = (obj) => Array.isArray(obj?.assigned_work_zone_ids)
+    ? obj.assigned_work_zone_ids.map(Number)
+    : (obj?.assigned_work_zone_id ? [Number(obj.assigned_work_zone_id)] : []);
   const [repError, setRepError] = useState('');
   const [repSuccess, setRepSuccess] = useState('');
   const [workZonesList, setWorkZonesList] = useState([]);
@@ -1464,7 +1480,9 @@ ${tx.notes ? `<div class="notes-box"><strong>ملاحظات:</strong>${tx.notes}
           zk_user_id: editingRepZone.zk_user_id,
           agency_id: editingRepZone.agency_id,
           supervisor_id: editingRepZone.supervisor_id,
-          assigned_work_zone_id: editingRepZone.assigned_work_zone_id || null
+          assigned_work_zone_id: getSelectedZoneIds(editingRepZone)[0] || null,
+          assigned_work_zone_ids: getSelectedZoneIds(editingRepZone),
+          allow_multi_location: editingRepZone.allow_multi_location ? true : false
         })
       });
       const data = await res.json();
@@ -1496,7 +1514,8 @@ ${tx.notes ? `<div class="notes-box"><strong>ملاحظات:</strong>${tx.notes}
           zk_user_id: editingRep.zk_user_id || '',
           agency_id: (editingRep.agency_id && editingRep.agency_id !== '') ? parseInt(editingRep.agency_id) : null,
           supervisor_id: isRep ? (editingRep.supervisor_id || null) : null,
-          assigned_work_zone_id: editingRep.assigned_work_zone_id || null,
+          assigned_work_zone_id: getSelectedZoneIds(editingRep)[0] || null,
+          assigned_work_zone_ids: getSelectedZoneIds(editingRep),
           allow_multi_location: editingRep.allow_multi_location ? true : false,
           attendance_mode: editingRep.attendance_mode || 'checkin_only',
           work_start_time: editingRep.work_start_time || '08:00',
@@ -1916,7 +1935,7 @@ ${tx.notes ? `<div class="notes-box"><strong>ملاحظات:</strong>${tx.notes}
       const data = await res.json();
       if (res.ok) {
         setRepSuccess('تم إضافة المندوب بنجاح!');
-        setNewRep({ code: '', name: '', phone: '', type: 'retail', classification: 'retail_rep', zk_user_id: '', agency_id: '', supervisor_id: '', assigned_work_zone_id: '', attendance_mode: 'checkin_only', work_start_time: '08:00', work_end_time: '17:00', grace_minutes: 0, password: '' });
+        setNewRep({ code: '', name: '', phone: '', type: 'retail', classification: 'retail_rep', zk_user_id: '', agency_id: '', supervisor_id: '', assigned_work_zone_id: '', assigned_work_zone_ids: [], allow_multi_location: false, attendance_mode: 'checkin_only', work_start_time: '08:00', work_end_time: '17:00', grace_minutes: 0, password: '' });
         loadReps();
         loadDashboard();
         loadAgencies();
@@ -2710,11 +2729,13 @@ ${tx.notes ? `<div class="notes-box"><strong>ملاحظات:</strong>${tx.notes}
                 <td>{rep.phone || '—'}</td>
                 <td>
                   <span style={{ fontSize: '0.85rem', fontWeight: 600, color: 'var(--text-secondary)' }}>
-                    {rep.allow_multi_location || rep.classification === 'driver' || rep.classification === 'retail_rep' || rep.classification === 'wholesale_rep'
+                    {rep.allow_multi_location
                       ? '🗺️ كافة الفروع والمواقع'
-                      : rep.assigned_work_zone_name
-                        ? `📍 ${rep.assigned_work_zone_name}`
-                        : '⚠️ غير محدد'}
+                      : Array.isArray(rep.assigned_work_zone_names) && rep.assigned_work_zone_names.length > 0
+                        ? rep.assigned_work_zone_names.map(n => `📍 ${n}`).join(' • ')
+                        : rep.assigned_work_zone_name
+                          ? `📍 ${rep.assigned_work_zone_name}`
+                          : '⚠️ غير محدد'}
                   </span>
                 </td>
                 <td>
@@ -5017,16 +5038,20 @@ ${tx.notes ? `<div class="notes-box"><strong>ملاحظات:</strong>${tx.notes}
                           </>
                         )}
                         <div className="form-group" style={{ marginBottom: '1rem' }}>
-                          <label>📍 موقع / فرع العمل المخصص للموظف</label>
-                          <select
-                            value={newRep.assigned_work_zone_id || ''}
-                            onChange={(e) => setNewRep({ ...newRep, assigned_work_zone_id: e.target.value, allow_multi_location: e.target.value ? false : newRep.allow_multi_location })}
-                          >
-                            <option value="">كل المواقع / غير محدد موقع ثابت...</option>
-                            {workZonesList.map(wz => (
-                              <option key={wz.id} value={wz.id}>📍 {wz.name}</option>
-                            ))}
-                          </select>
+                          <label>📍 مواقع العمل المخصصة للموظف (يمكنك اختيار مكان واحد أو أكثر):</label>
+                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', padding: '0.65rem', borderRadius: '10px', border: '1px solid var(--border-color)', background: 'rgba(255,255,255,0.02)' }}>
+                            {workZonesList.length === 0 ? (
+                              <span style={{ fontSize: '0.82rem', color: 'var(--text-secondary)' }}>لا توجد مواقع مسجلة بعد.</span>
+                            ) : workZonesList.map(wz => {
+                              const checked = getSelectedZoneIds(newRep).includes(wz.id);
+                              return (
+                                <label key={wz.id} style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem', padding: '0.35rem 0.65rem', borderRadius: '8px', background: checked ? 'rgba(16,185,129,0.18)' : 'rgba(255,255,255,0.04)', border: checked ? '1px solid rgba(16,185,129,0.5)' : '1px solid var(--border-color)', cursor: 'pointer', fontSize: '0.82rem', margin: 0 }}>
+                                  <input type="checkbox" checked={checked} onChange={() => setNewRep({ ...newRep, ...toggleZoneInSelection(newRep, wz.id) })} />
+                                  <span>📍 {wz.name} ({wz.radius_meters}م)</span>
+                                </label>
+                              );
+                            })}
+                          </div>
                         </div>
                         <div className="form-group" style={{ marginBottom: '1.5rem', background: 'rgba(255,255,255,0.03)', padding: '0.75rem 1rem', borderRadius: '12px', border: '1px solid var(--border-color)' }}>
                           <label style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', cursor: 'pointer', margin: 0, fontWeight: 'bold', fontSize: '0.9rem' }}>
@@ -5103,25 +5128,29 @@ ${tx.notes ? `<div class="notes-box"><strong>ملاحظات:</strong>${tx.notes}
                     <form onSubmit={handleSaveRepZone}>
                       <div className="modal-body">
                         <div className="form-group" style={{ marginBottom: '1rem' }}>
-                          <label>موقع العمل المعتمد (Work Zone):</label>
-                          <select
-                            value={editingRepZone.assigned_work_zone_id || ''}
-                            onChange={(e) => setEditingRepZone({ ...editingRepZone, assigned_work_zone_id: e.target.value })}
-                          >
-                            <option value="">كل المواقع / غير محدد موقع ثابت...</option>
-                            {workZonesList.map(wz => (
-                              <option key={wz.id} value={wz.id}>📍 {wz.name}</option>
-                            ))}
-                          </select>
+                          <label>📍 مواقع العمل المعتمدة لهذا الموظف (اختر مكاناً أو أكثر):</label>
+                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', padding: '0.65rem', borderRadius: '10px', border: '1px solid var(--border-color)', background: 'rgba(255,255,255,0.02)' }}>
+                            {workZonesList.length === 0 ? (
+                              <span style={{ fontSize: '0.82rem', color: 'var(--text-secondary)' }}>لا توجد مواقع مسجلة بعد.</span>
+                            ) : workZonesList.map(wz => {
+                              const checked = getSelectedZoneIds(editingRepZone).includes(wz.id);
+                              return (
+                                <label key={wz.id} style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem', padding: '0.35rem 0.65rem', borderRadius: '8px', background: checked ? 'rgba(16,185,129,0.18)' : 'rgba(255,255,255,0.04)', border: checked ? '1px solid rgba(16,185,129,0.5)' : '1px solid var(--border-color)', cursor: 'pointer', fontSize: '0.82rem', margin: 0 }}>
+                                  <input type="checkbox" checked={checked} onChange={() => setEditingRepZone({ ...editingRepZone, ...toggleZoneInSelection(editingRepZone, wz.id) })} />
+                                  <span>📍 {wz.name} ({wz.radius_meters}م)</span>
+                                </label>
+                              );
+                            })}
+                          </div>
                         </div>
                         <div className="form-group" style={{ background: 'rgba(255,255,255,0.03)', padding: '0.85rem 1rem', borderRadius: '12px', border: '1px solid var(--border-color)' }}>
                           <label style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', cursor: 'pointer', margin: 0, fontWeight: 'bold', fontSize: '0.9rem' }}>
                             <input
                               type="checkbox"
-                              checked={Boolean(editingRepZone.allow_multi_location || editingRepZone.classification === 'driver' || editingRepZone.classification === 'retail_rep' || editingRepZone.classification === 'wholesale_rep')}
+                              checked={Boolean(editingRepZone.allow_multi_location)}
                               onChange={(e) => setEditingRepZone({ ...editingRepZone, allow_multi_location: e.target.checked })}
                             />
-                            <span>🗺️ إتاحة إثبات الحضور والتوقيع في مواقع فروع متعددة خلال اليوم (للمندوبين والسائقين)</span>
+                            <span>🗺️ السماح بالبصمة في جميع الفروع (اتركه غير محدد لتقييد الموظف بالمواقع المحددة أعلاه فقط)</span>
                           </label>
                         </div>
                       </div>
@@ -5231,16 +5260,20 @@ ${tx.notes ? `<div class="notes-box"><strong>ملاحظات:</strong>${tx.notes}
                           </div>
                         )}
                         <div className="form-group" style={{ marginBottom: '1rem' }}>
-                          <label>📍 موقع / فرع العمل المخصص</label>
-                          <select
-                            value={editingRep.assigned_work_zone_id || ''}
-                            onChange={(e) => setEditingRep({ ...editingRep, assigned_work_zone_id: e.target.value, allow_multi_location: e.target.value ? false : editingRep.allow_multi_location })}
-                          >
-                            <option value="">كل المواقع / غير محدد موقع ثابت...</option>
-                            {workZonesList.map(wz => (
-                              <option key={wz.id} value={wz.id}>📍 {wz.name}</option>
-                            ))}
-                          </select>
+                          <label>📍 مواقع العمل المخصصة (يمكنك اختيار أكثر من موقع):</label>
+                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', padding: '0.65rem', borderRadius: '10px', border: '1px solid var(--border-color)', background: 'rgba(255,255,255,0.02)' }}>
+                            {workZonesList.length === 0 ? (
+                              <span style={{ fontSize: '0.82rem', color: 'var(--text-secondary)' }}>لا توجد مواقع مسجلة بعد.</span>
+                            ) : workZonesList.map(wz => {
+                              const checked = getSelectedZoneIds(editingRep).includes(wz.id);
+                              return (
+                                <label key={wz.id} style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem', padding: '0.35rem 0.65rem', borderRadius: '8px', background: checked ? 'rgba(16,185,129,0.18)' : 'rgba(255,255,255,0.04)', border: checked ? '1px solid rgba(16,185,129,0.5)' : '1px solid var(--border-color)', cursor: 'pointer', fontSize: '0.82rem', margin: 0 }}>
+                                  <input type="checkbox" checked={checked} onChange={() => setEditingRep({ ...editingRep, ...toggleZoneInSelection(editingRep, wz.id) })} />
+                                  <span>📍 {wz.name} ({wz.radius_meters}م)</span>
+                                </label>
+                              );
+                            })}
+                          </div>
                         </div>
                         <div className="form-group" style={{ background: 'rgba(255,255,255,0.03)', padding: '0.85rem 1rem', borderRadius: '12px', border: '1px solid var(--border-color)' }}>
                           <label style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', cursor: 'pointer', margin: 0, fontWeight: 'bold', fontSize: '0.9rem' }}>

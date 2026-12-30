@@ -961,6 +961,20 @@ async function createTables() {
           ALTER TABLE payroll_items ALTER COLUMN absence_days DECIMAL(8,1) NULL;
           ALTER TABLE payroll_items ADD CONSTRAINT DF_payroll_items_absence_days DEFAULT 0 FOR absence_days;
         END
+
+        -- Create rep_work_zones junction table (تخصيص أكثر من موقع عمل محدد لكل موظف)
+        IF NOT EXISTS (SELECT * FROM sys.tables WHERE name = 'rep_work_zones')
+        BEGIN
+          CREATE TABLE rep_work_zones (
+            id INT IDENTITY(1,1) PRIMARY KEY,
+            rep_id INT NOT NULL,
+            work_zone_id INT NOT NULL,
+            created_at DATETIME DEFAULT GETDATE(),
+            CONSTRAINT UQ_rep_work_zones UNIQUE (rep_id, work_zone_id),
+            FOREIGN KEY (rep_id) REFERENCES representatives(id) ON DELETE CASCADE,
+            FOREIGN KEY (work_zone_id) REFERENCES work_zones(id) ON DELETE CASCADE
+          );
+        END
       `);
 
     console.log('Database tables verified/created (including ZKTeco Attendance, Audit Logs & Loans).');
