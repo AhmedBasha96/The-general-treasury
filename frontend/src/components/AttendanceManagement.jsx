@@ -697,6 +697,33 @@ export default function AttendanceManagement() {
     }
   };
 
+  const handleClearPhantomCheckouts = async () => {
+    if (!window.confirm('هل تريد إزالة سجلات الانصراف المكررة التي بفارق +12 ساعة عن وقت الحضور؟')) return;
+    setShiftSaving(true);
+    setShiftError('');
+    try {
+      const res = await fetch('/api/attendance/clear-phantom-checkouts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          date_filter: shiftDateScope === 'filtered' && dateFilter ? dateFilter : null
+        })
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setShiftError(data.error || 'فشل تنظيف سجلات الانصراف');
+      } else {
+        setShowShiftModal(false);
+        setSuccessMsg(data.message);
+        await loadAttendance();
+      }
+    } catch (err) {
+      setShiftError('تعذر الاتصال بالسيرفر');
+    } finally {
+      setShiftSaving(false);
+    }
+  };
+
   return (
     <div style={{ padding: '1rem', direction: 'rtl' }}>
 
@@ -1724,9 +1751,12 @@ export default function AttendanceManagement() {
                 </div>
               )}
 
-              <div style={{ display: 'flex', gap: '0.75rem', marginTop: '0.4rem' }}>
+              <div style={{ display: 'flex', gap: '0.75rem', marginTop: '0.4rem', flexWrap: 'wrap' }}>
                 <button type="submit" disabled={shiftSaving} className="btn btn-primary" style={{ flex: 1, padding: '0.75rem', fontWeight: 'bold', background: '#e11d48' }}>
-                  {shiftSaving ? 'جاري التصحيح وإعادة الحساب...' : 'تطبيق التصحيح وإعادة الحساب'}
+                  {shiftSaving ? 'جاري التنفيذ...' : 'تطبيق التصحيح وإعادة الحساب'}
+                </button>
+                <button type="button" disabled={shiftSaving} onClick={handleClearPhantomCheckouts} className="btn btn-secondary" style={{ padding: '0.75rem 1rem', fontWeight: 'bold', background: '#0f766e', color: '#fff', border: 'none' }}>
+                  🧹 مسح انصراف مكرر (+12 س)
                 </button>
                 <button type="button" className="btn btn-secondary" onClick={() => setShowShiftModal(false)} style={{ padding: '0.75rem 1.25rem' }}>إلغاء</button>
               </div>

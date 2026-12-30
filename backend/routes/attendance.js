@@ -1310,6 +1310,84 @@ router.post('/shift-hours', async (req, res) => {
   }
 });
 
+// 18. POST /api/attendance/clear-phantom-checkouts - Remove duplicate +12h check_out caused before sync drift fix
+router.post('/clear-phantom-checkouts', async (req, res) => {
+  const { date_filter } = req.body || {};
+  try {
+    const pool = getPool();
+    const request = pool.request();
+    let whereClause = `WHERE a.check_out IS NOT NULL AND ABS(DATEDIFF(MINUTE, a.check_in, a.check_out) - 720) <= 5`;
+    if (date_filter && typeof date_filter === 'string' && date_filter.trim()) {
+      whereClause += ` AND a.date = @dateFilter`;
+      request.input('dateFilter', sql.VarChar(20), date_filter.trim());
+    }
+
+    const rowsRes = await request.query(`
+      SELECT
+        a.id, a.check_in, a.status,
+        r.id AS matched_rep_id, r.attendance_mode, r.work_start_time, r.work_end_time, r.grace_minutes
+      FROM attendance_logs a
+      OUTER APPLY (
+        SELECT TOP 1 id, attendance_mode, work_start_time, work_end_time, grace_minutes
+        FROM representatives
+        WHERE id = a.rep_id OR zk_user_id = a.zk_user_id OR code = a.zk_user_id
+        ORDER BY CASE WHEN id = a.rep_id THEN 0 WHEN zk_user_id = a.zk_user_id THEN 1 ELSE 2 END, id ASC
+      ) r
+      ${whereClause}
+    `);
+
+    let clearedCount = 0;
+    for (const row of rowsRes.recordset) {
+      if (row.status === 'absent' || row.status === 'excused') {
+        await pool.request()
+          .input('id', sql.Int, row.id)
+          .query('UPDATE attendance_logs SET check_out = NULL, early_leave_minutes = 0, overtime_minutes = 0 WHERE id = @id');
+        clearedCount++;
+        continue;
+      }
+
+      const schedule = row.matched_rep_id ? {
+        attendance_mode: row.attendance_mode,
+        work_start_time: row.work_start_time,
+        work_end_time: row.work_end_time,
+        grace_minutes: row.grace_minutes
+      } : null;
+
+      const { status, lateMinutes } = calculateScheduleMetrics(row.check_in, null, schedule);
+      await pool.request()
+        .input('id', sql.Int, row.id)
+        .input('status', sql.VarChar, status)
+        .input('late_minutes', sql.Int, lateMinutes)
+        .query(`
+          UPDATE attendance_logs
+          SET check_out = NULL,
+              early_leave_minutes = 0,
+              overtime_minutes = 0,
+              status = @status,
+              late_minutes = @late_minutes
+          WHERE id = @id
+        `);
+      clearedCount++;
+    }
+
+    try {
+      await logAuditLog(req, 'مسح انصراف مكرر (+12 ساعة)', 'attendance', null, {
+        date_filter: date_filter || 'all',
+        cleared_count: clearedCount
+      });
+    } catch {}
+
+    res.json({
+      success: true,
+      message: `تم تنظيف ${clearedCount} سجل انصراف وهمي (+12 ساعة) بنجاح`,
+      clearedCount
+    });
+  } catch (error) {
+    console.error('Error clearing phantom checkouts:', error);
+    res.status(500).json({ error: 'فشل تنظيف سجلات الانصراف المكررة' });
+  }
+});
+
 router.recalculateAttendanceForRep = recalculateAttendanceForRep;
 router.normalizeTimeString = normalizeTimeString;
 

@@ -94,8 +94,15 @@ async function syncOnce() {
           const sign = driftMinutes > 0 ? '+' : '';
           console.log(`[${nowStr}] Detected MB20 clock drift (${sign}${driftMinutes} min) -> auto-correcting timestamps in sync only (device untouched).`);
         }
+      } else {
+        console.warn(`[${nowStr}] Warning: MB20 getTime() returned empty/invalid value (${devTime}).`);
       }
-    } catch {}
+    } catch (timeErr) {
+      console.warn(`[${nowStr}] Warning: Could not read MB20 clock via getTime(): ${timeErr.message}`);
+    }
+    if (clockOffsetMs !== 0) {
+      console.log(`[${nowStr}] Active timestamp adjustment: ${-Math.round(clockOffsetMs / 60000)} min.`);
+    }
 
     // Export users list so admin can see exact PINs on the device
     try {
