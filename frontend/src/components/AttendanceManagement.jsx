@@ -54,8 +54,10 @@ export default function AttendanceManagement({ onOpenLeaves }) {
   const [newZoneName, setNewZoneName] = useState('');
   const [newZoneLat, setNewZoneLat] = useState('');
   const [newZoneLng, setNewZoneLng] = useState('');
-  const [newZoneRadius, setNewZoneRadius] = useState(100);
+  const [newZoneRadius, setNewZoneRadius] = useState(30);
   const [newZoneAddress, setNewZoneAddress] = useState('');
+  const [zoneRadiusDrafts, setZoneRadiusDrafts] = useState({});
+  const [savingZoneId, setSavingZoneId] = useState(null);
 
   // Live GPS Mobile Check-in State
   const [showGpsCheckinModal, setShowGpsCheckinModal] = useState(false);
@@ -253,7 +255,7 @@ export default function AttendanceManagement({ onOpenLeaves }) {
         setNewZoneName('');
         setNewZoneLat('');
         setNewZoneLng('');
-        setNewZoneRadius(100);
+        setNewZoneRadius(30);
         setNewZoneAddress('');
         loadWorkZones();
         setSuccessMsg('تم إضافة نطاق العمل الجغرافي بنجاح');
@@ -262,6 +264,39 @@ export default function AttendanceManagement({ onOpenLeaves }) {
       }
     } catch (e) {
       alert('خطأ في الاتصال بالخادم');
+    }
+  };
+
+  // Update existing Work Zone radius tightly
+  const handleUpdateZoneRadius = async (zoneId, explicitRadius = null) => {
+    const val = explicitRadius !== null ? explicitRadius : zoneRadiusDrafts[zoneId];
+    const parsed = parseInt(val, 10);
+    if (isNaN(parsed) || parsed < 5 || parsed > 100000) {
+      return alert('يرجى إدخال نصف قطر صحيح بين 5 و 100000 متر');
+    }
+    setSavingZoneId(zoneId);
+    try {
+      const res = await fetch(`/api/attendance/work-zones/${zoneId}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ radius_meters: parsed })
+      });
+      const data = await res.json();
+      if (res.ok) {
+        setZoneRadiusDrafts(prev => {
+          const next = { ...prev };
+          delete next[zoneId];
+          return next;
+        });
+        await loadWorkZones();
+        setSuccessMsg(data.message || `تم تعديل القطر إلى ${parsed} متر بنجاح`);
+      } else {
+        alert(data.error || 'فشل تعديل قطر النطاق');
+      }
+    } catch (e) {
+      alert('خطأ في الاتصال بالخادم');
+    } finally {
+      setSavingZoneId(null);
     }
   };
 
@@ -1224,20 +1259,65 @@ export default function AttendanceManagement({ onOpenLeaves }) {
                 </div>
               ) : (
                 <div style={{ display: 'grid', gap: '0.75rem' }}>
-                  {workZones.map(z => (
-                    <div key={z.id} style={{ background: '#0f172a', border: '1px solid #334155', borderRadius: '14px', padding: '0.85rem 1rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                      <div>
-                        <div style={{ fontWeight: '900', color: '#38bdf8', fontSize: '0.95rem' }}>🏢 {z.name}</div>
-                        <div style={{ fontSize: '0.78rem', color: '#94a3b8', marginTop: '0.2rem' }}>
-                          الإحداثيات: ({z.latitude}, {z.longitude}) | النطاق المسموح: <strong style={{ color: '#4ade80' }}>{z.radius_meters} متر</strong>
+                  {workZones.map(z => {
+                    const currentDraft = zoneRadiusDrafts[z.id] !== undefined ? zoneRadiusDrafts[z.id] : z.radius_meters;
+                    return (
+                    <div key={z.id} style={{ background: '#0f172a', border: '1px solid #334155', borderRadius: '14px', padding: '0.85rem 1rem', display: 'flex', flexDirection: 'column', gap: '0.6rem' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+                        <div>
+                          <div style={{ fontWeight: '900', color: '#38bdf8', fontSize: '0.95rem' }}>🏢 {z.name}</div>
+                          <div style={{ fontSize: '0.78rem', color: '#94a3b8', marginTop: '0.2rem' }}>
+                            الإحداثيات: ({z.latitude}, {z.longitude}) | القطر الحالي: <strong style={{ color: '#4ade80' }}>{z.radius_meters} متر</strong>
+                          </div>
+                          {z.address_description && <div style={{ fontSize: '0.75rem', color: '#64748b', marginTop: '0.15rem' }}>📌 {z.address_description}</div>}
                         </div>
-                        {z.address_description && <div style={{ fontSize: '0.75rem', color: '#64748b', marginTop: '0.15rem' }}>📌 {z.address_description}</div>}
+                        <button onClick={() => handleDeleteWorkZone(z.id)} style={{ background: 'rgba(239,68,68,0.15)', color: '#f87171', border: '1px solid rgba(239,68,68,0.3)', padding: '0.35rem 0.65rem', borderRadius: '8px', cursor: 'pointer', fontSize: '0.8rem', fontWeight: 'bold' }}>
+                          🗑️ حذف
+                        </button>
                       </div>
-                      <button onClick={() => handleDeleteWorkZone(z.id)} style={{ background: 'rgba(239,68,68,0.15)', color: '#f87171', border: '1px solid rgba(239,68,68,0.3)', padding: '0.35rem 0.65rem', borderRadius: '8px', cursor: 'pointer', fontSize: '0.8rem', fontWeight: 'bold' }}>
-                        🗑️ حذف
-                      </button>
+
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap', borderTop: '1px dashed #334155', paddingTop: '0.55rem' }}>
+                        <span style={{ fontSize: '0.78rem', color: '#cbd5e1', fontWeight: 'bold' }}>🎯 تضييق القطر:</span>
+                        {[15, 25, 30, 50, 100].map(preset => (
+                          <button
+                            key={preset}
+                            type="button"
+                            disabled={savingZoneId === z.id}
+                            onClick={() => handleUpdateZoneRadius(z.id, preset)}
+                            style={{
+                              padding: '0.25rem 0.55rem',
+                              borderRadius: '6px',
+                              border: Number(z.radius_meters) === preset ? '1px solid #10b981' : '1px solid #475569',
+                              background: Number(z.radius_meters) === preset ? 'rgba(16,185,129,0.2)' : '#1e293b',
+                              color: Number(z.radius_meters) === preset ? '#4ade80' : '#cbd5e1',
+                              fontSize: '0.75rem',
+                              fontWeight: 'bold',
+                              cursor: 'pointer'
+                            }}
+                          >
+                            {preset}م
+                          </button>
+                        ))}
+                        <input
+                          type="number"
+                          min="5"
+                          max="100000"
+                          className="input-field"
+                          value={currentDraft}
+                          onChange={(e) => setZoneRadiusDrafts(prev => ({ ...prev, [z.id]: e.target.value }))}
+                          style={{ width: '75px', padding: '0.25rem 0.45rem', background: '#1e293b', color: '#fff', textAlign: 'center', fontSize: '0.8rem' }}
+                        />
+                        <button
+                          type="button"
+                          disabled={savingZoneId === z.id}
+                          onClick={() => handleUpdateZoneRadius(z.id)}
+                          style={{ padding: '0.28rem 0.7rem', borderRadius: '6px', border: 'none', background: '#0284c7', color: '#fff', fontSize: '0.76rem', fontWeight: 'bold', cursor: 'pointer' }}
+                        >
+                          {savingZoneId === z.id ? '⏳' : '💾 حفظ القطر'}
+                        </button>
+                      </div>
                     </div>
-                  ))}
+                  );})}
                 </div>
               )}
             </div>
@@ -1283,8 +1363,29 @@ export default function AttendanceManagement({ onOpenLeaves }) {
                   <input type="text" className="input-field" placeholder="مثال: فرع المعادي أو مستودع 6 أكتوبر" value={newZoneName} onChange={(e) => setNewZoneName(e.target.value)} required />
                 </div>
                 <div>
-                  <label style={{ display: 'block', marginBottom: '0.3rem', fontSize: '0.8rem', color: '#cbd5e1' }}>نصف قطر النطاق المسموح (بالأمتار):</label>
-                  <input type="number" className="input-field" placeholder="500" value={newZoneRadius} onChange={(e) => setNewZoneRadius(e.target.value)} required />
+                  <label style={{ display: 'block', marginBottom: '0.3rem', fontSize: '0.8rem', color: '#cbd5e1' }}>نصف قطر النطاق المسموح (بالأمتار — يبدأ من 5م):</label>
+                  <input type="number" min="5" max="100000" className="input-field" placeholder="30" value={newZoneRadius} onChange={(e) => setNewZoneRadius(e.target.value)} required />
+                  <div style={{ display: 'flex', gap: '0.35rem', marginTop: '0.4rem', flexWrap: 'wrap' }}>
+                    {[15, 25, 30, 50, 100].map(preset => (
+                      <button
+                        key={preset}
+                        type="button"
+                        onClick={() => setNewZoneRadius(preset)}
+                        style={{
+                          padding: '0.2rem 0.5rem',
+                          borderRadius: '6px',
+                          border: 'none',
+                          background: Number(newZoneRadius) === preset ? '#10b981' : '#334155',
+                          color: '#fff',
+                          fontSize: '0.74rem',
+                          fontWeight: 'bold',
+                          cursor: 'pointer'
+                        }}
+                      >
+                        {preset}م
+                      </button>
+                    ))}
+                  </div>
                 </div>
               </div>
 

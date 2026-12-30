@@ -753,7 +753,7 @@ router.post('/work-zones', async (req, res) => {
   if (isNaN(latNum) || isNaN(lngNum)) {
     return res.status(400).json({ error: 'إحداثيات الموقع غير صالحة' });
   }
-  const safeRadius = (!isNaN(radNum) && radNum > 0) ? radNum : 100;
+  const safeRadius = Math.max(5, Math.min(100000, (!isNaN(radNum) && radNum > 0) ? radNum : 30));
   try {
     const pool = getPool();
     const result = await pool.request()
@@ -771,6 +771,64 @@ router.post('/work-zones', async (req, res) => {
   } catch (error) {
     console.error('Error adding work zone:', error);
     res.status(500).json({ error: 'فشل إضافة نطاق العمل الجغرافي' });
+  }
+});
+
+// 9.1 PUT /api/attendance/work-zones/:id - Update geofence work zone radius or coordinates
+router.put('/work-zones/:id', async (req, res) => {
+  const parsedId = parseInt(req.params.id, 10);
+  if (isNaN(parsedId)) {
+    return res.status(400).json({ error: 'معرف نطاق العمل غير صالح' });
+  }
+  const { name, latitude, longitude, radius_meters, address_description } = req.body;
+  const radNum = parseInt(radius_meters, 10);
+  if (radius_meters !== undefined && (isNaN(radNum) || radNum < 5 || radNum > 100000)) {
+    return res.status(400).json({ error: 'نصف القطر يجب أن يكون بين 5 متر و 100000 متر' });
+  }
+
+  try {
+    const pool = getPool();
+    const existingRes = await pool.request()
+      .input('id', sql.Int, parsedId)
+      .query('SELECT * FROM work_zones WHERE id = @id');
+
+    if (existingRes.recordset.length === 0) {
+      return res.status(404).json({ error: 'نطاق العمل غير موجود' });
+    }
+    const existing = existingRes.recordset[0];
+    const finalName = (name && String(name).trim()) ? String(name).trim() : existing.name;
+    const finalLat = latitude !== undefined ? parseFloat(latitude) : existing.latitude;
+    const finalLng = longitude !== undefined ? parseFloat(longitude) : existing.longitude;
+    const finalRad = radius_meters !== undefined ? radNum : existing.radius_meters;
+    const finalAddr = address_description !== undefined
+      ? (address_description ? String(address_description).trim() : null)
+      : existing.address_description;
+
+    if (isNaN(finalLat) || isNaN(finalLng)) {
+      return res.status(400).json({ error: 'إحداثيات الموقع غير صالحة' });
+    }
+
+    await pool.request()
+      .input('id', sql.Int, parsedId)
+      .input('name', sql.NVarChar, finalName)
+      .input('latitude', sql.Float, finalLat)
+      .input('longitude', sql.Float, finalLng)
+      .input('radius_meters', sql.Int, finalRad)
+      .input('address_description', sql.NVarChar, finalAddr)
+      .query(`
+        UPDATE work_zones
+        SET name = @name,
+            latitude = @latitude,
+            longitude = @longitude,
+            radius_meters = @radius_meters,
+            address_description = @address_description
+        WHERE id = @id
+      `);
+
+    res.json({ success: true, message: `تم تحديث نطاق (${finalName}) إلى ${finalRad} متر بنجاح` });
+  } catch (error) {
+    console.error('Error updating work zone:', error);
+    res.status(500).json({ error: 'فشل تحديث نطاق العمل الجغرافي' });
   }
 });
 
@@ -901,7 +959,7 @@ router.post('/mobile-checkin', async (req, res) => {
       if (anyActive.recordset.length === 0) {
         const defaultInsert = await pool.request().query(`
           INSERT INTO work_zones (name, latitude, longitude, radius_meters, address_description, is_active, created_at)
-          VALUES (N'المقر الرئيسي / الموقع العام', 30.0444, 31.2357, 50000, N'موقع عمل عام معتمد', 1, GETDATE());
+          VALUES (N'المقر الرئيسي / الموقع العام', 30.0444, 31.2357, 100, N'موقع عمل عام معتمد', 1, GETDATE());
           SELECT * FROM work_zones WHERE is_active = 1;
         `);
         zones = defaultInsert.recordset;
