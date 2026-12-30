@@ -41,6 +41,8 @@ app.use('/api/transfers', transfersRouter);
 const attendanceRouter = require('./routes/attendance');
 app.use('/api/attendance', attendanceRouter);
 app.post('/iclock/cdata', attendanceRouter.handleAdmsPush);
+const leavesRouter = require('./routes/leaves');
+app.use('/api/leaves', leavesRouter);
 
 // POST /api/auth/login
 app.post('/api/auth/login', async (req, res) => {
@@ -5080,13 +5082,18 @@ app.post('/api/payroll/generate', async (req, res) => {
             .query(`
               SELECT 
                 ISNULL(SUM(ISNULL(late_minutes, 0) + ISNULL(early_leave_minutes, 0)), 0) AS total_late,
+                ISNULL(SUM(ISNULL(overtime_minutes, 0)), 0) AS total_overtime,
                 COUNT(CASE WHEN status = 'absent' THEN 1 END) AS total_absent
               FROM attendance_logs
               WHERE (rep_id = @repId OR (zk_user_id = @zkId AND @zkId <> ''))
                 AND date >= @startD AND date < @endD
             `);
           lateMins = Number(attRes.recordset[0]?.total_late) || 0;
+          const overtimeMins = Number(attRes.recordset[0]?.total_overtime) || 0;
           absenceDays = Number(attRes.recordset[0]?.total_absent) || 0;
+          if (Number(rep.overtime_hourly_rate) > 0 && overtimeMins > 0) {
+            overtimeAmt = (overtimeMins / 60) * Number(rep.overtime_hourly_rate);
+          }
         }
 
         // Deductions

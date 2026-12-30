@@ -896,6 +896,29 @@ async function createTables() {
             FOREIGN KEY (rep_id) REFERENCES representatives(id) ON DELETE CASCADE
           );
         END
+
+        -- Create leave_requests table (طلبات الإجازات وموافقة المدير)
+        IF NOT EXISTS (SELECT * FROM sys.tables WHERE name = 'leave_requests')
+        BEGIN
+          CREATE TABLE leave_requests (
+            id INT IDENTITY(1,1) PRIMARY KEY,
+            rep_id INT NOT NULL,
+            leave_type VARCHAR(30) NOT NULL DEFAULT 'annual',
+            is_paid BIT NOT NULL DEFAULT 1,
+            start_date VARCHAR(20) NOT NULL,
+            end_date VARCHAR(20) NOT NULL,
+            days_count INT NOT NULL DEFAULT 1,
+            reason NVARCHAR(500) NULL,
+            status VARCHAR(20) NOT NULL DEFAULT 'pending',
+            decision_note NVARCHAR(500) NULL,
+            requested_by_role VARCHAR(30) NULL,
+            reviewed_by INT NULL,
+            reviewed_by_name NVARCHAR(100) NULL,
+            reviewed_at DATETIME NULL,
+            created_at DATETIME DEFAULT GETDATE(),
+            FOREIGN KEY (rep_id) REFERENCES representatives(id) ON DELETE CASCADE
+          );
+        END
       `);
 
     console.log('Database tables verified/created (including ZKTeco Attendance, Audit Logs & Loans).');

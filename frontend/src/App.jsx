@@ -7,6 +7,7 @@ import AuditLogViewer from './components/AuditLogViewer';
 import LoanManagement from './components/LoanManagement';
 import PayrollManagement from './components/PayrollManagement';
 import OwnerAccountManagement from './components/OwnerAccountManagement';
+import LeaveManagement from './components/LeaveManagement';
 
 const compressImage = (file, maxWidth = 1000, maxHeight = 1000, quality = 0.6) => {
   return new Promise((resolve, reject) => {
@@ -862,6 +863,19 @@ ${tx.notes ? `<div class="notes-box"><strong>ملاحظات:</strong>${tx.notes}
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [repsSubTab, setRepsSubTab] = useState('delegates');
   const [showCarModal, setShowCarModal] = useState(false);
+  const [pendingLeavesCount, setPendingLeavesCount] = useState(0);
+
+  const loadPendingLeavesCount = async () => {
+    try {
+      const res = await fetch('/api/leaves/pending-count');
+      if (res.ok) {
+        const data = await res.json();
+        setPendingLeavesCount(Number(data.count) || 0);
+      }
+    } catch (err) {
+      console.error('Failed to load pending leaves count:', err);
+    }
+  };
 
   const getClassificationLabel = (cls) => {
     switch (cls) {
@@ -1150,6 +1164,7 @@ ${tx.notes ? `<div class="notes-box"><strong>ملاحظات:</strong>${tx.notes}
           loadRejectedTx();
           loadUsers();
         }
+        loadPendingLeavesCount();
 
         // Restore persisted ledger state on refresh
         const savedBankId = localStorage.getItem('selectedBankLedgerId');
@@ -2901,6 +2916,12 @@ ${tx.notes ? `<div class="notes-box"><strong>ملاحظات:</strong>${tx.notes}
               >
                 <span>💸 طلب توريد أو صرف جديد</span>
               </button>
+              <button
+                className={`sidebar-tab-btn ${activeTab === 'rep-leaves' ? 'active' : ''}`}
+                onClick={() => { setActiveTab('rep-leaves'); setMobileMenuOpen(false); }}
+              >
+                <span>🏖️ إجازاتي (طلب إجازة)</span>
+              </button>
             </>
           ) : (
             <>
@@ -3045,6 +3066,23 @@ ${tx.notes ? `<div class="notes-box"><strong>ملاحظات:</strong>${tx.notes}
                 onClick={() => { setActiveTab('attendance'); setSelectedRepLedger(null); setSelectedAgencyLedger(null); setSelectedBankLedger(null); setSelectedSupervisorReps(null); setMobileMenuOpen(false); }}
               >
                 <span>🕒 بصمة الحضور ZKTeco</span>
+              </button>
+
+              <button
+                className={`sidebar-tab-btn ${activeTab === 'leaves' ? 'active' : ''}`}
+                onClick={() => { setActiveTab('leaves'); loadPendingLeavesCount(); setSelectedRepLedger(null); setSelectedAgencyLedger(null); setSelectedBankLedger(null); setSelectedSupervisorReps(null); setMobileMenuOpen(false); }}
+              >
+                <span>🏖️ طلبات الإجازات</span>
+                {pendingLeavesCount > 0 && (
+                  <span style={{
+                    background: 'var(--danger)', color: '#fff',
+                    fontSize: '0.75rem', fontWeight: 'bold',
+                    padding: '0.15rem 0.45rem', borderRadius: '50px',
+                    marginRight: 'auto'
+                  }}>
+                    {pendingLeavesCount}
+                  </span>
+                )}
               </button>
 
               <button
@@ -5872,7 +5910,17 @@ ${tx.notes ? `<div class="notes-box"><strong>ملاحظات:</strong>${tx.notes}
 
           {/* ATTENDANCE & ZKTECO TAB */}
           {activeTab === 'attendance' && (
-            <AttendanceManagement />
+            <AttendanceManagement onOpenLeaves={() => setActiveTab('leaves')} />
+          )}
+
+          {/* LEAVES MANAGEMENT TAB (Manager / Admin) */}
+          {activeTab === 'leaves' && currentUser.role !== 'representative' && (
+            <LeaveManagement currentUser={currentUser} onPendingCountChange={loadPendingLeavesCount} />
+          )}
+
+          {/* EMPLOYEE LEAVES TAB (Representative / Driver) */}
+          {activeTab === 'rep-leaves' && currentUser.role === 'representative' && (
+            <LeaveManagement currentUser={currentUser} />
           )}
 
           {/* NEW TRANSACTION TAB */}

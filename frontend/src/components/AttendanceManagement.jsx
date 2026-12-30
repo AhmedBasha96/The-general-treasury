@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 
-export default function AttendanceManagement() {
+export default function AttendanceManagement({ onOpenLeaves }) {
   const [attendanceLogs, setAttendanceLogs] = useState([]);
   const [representatives, setRepresentatives] = useState([]);
 
@@ -487,7 +487,7 @@ export default function AttendanceManagement() {
                 <td>${a.check_out ? escapeHtml(new Date(a.check_out).toLocaleTimeString('ar-EG')) : (a.rep_attendance_mode === 'checkin_checkout' ? 'لم يبصم انصراف' : 'حضور فقط')}</td>
                 <td>${a.late_minutes || 0} دقيقة</td>
                 <td>${a.early_leave_minutes || 0} دقيقة</td>
-                <td>${a.status === 'present' ? 'حاضر في الموعد' : 'متأخر / انصراف مبكر'}</td>
+                <td>${a.status === 'present' ? 'حاضر في الموعد' : a.status === 'excused' ? 'إجازة معتمدة (بأجر)' : a.status === 'absent' ? 'غياب / إجازة بدون أجر' : 'متأخر / انصراف مبكر'}</td>
                 <td>${escapeHtml(a.device_name || '—')}</td>
                 <td>${escapeHtml(a.notes || '—')}</td>
               </tr>
@@ -555,7 +555,7 @@ export default function AttendanceManagement() {
                   <td><strong>${escapeHtml(new Date(a.check_in).toLocaleTimeString('ar-EG'))}</strong></td>
                   <td>${a.check_out ? escapeHtml(new Date(a.check_out).toLocaleTimeString('ar-EG')) : (a.rep_attendance_mode === 'checkin_checkout' ? 'لم يبصم' : '—')}</td>
                   <td style="color: ${totalDelay > 0 ? '#dc2626' : '#16a34a'};">${totalDelay > 0 ? `${totalDelay} دقيقة` : 'في الموعد'}</td>
-                  <td>${a.status === 'present' ? '🟢 حاضر' : '🟠 متأخر'}</td>
+                  <td>${a.status === 'present' ? '🟢 حاضر' : a.status === 'excused' ? '🏖️ إجازة معتمدة' : a.status === 'absent' ? '🔴 غياب' : '🟠 متأخر'}</td>
                   <td>${escapeHtml(a.device_name || '—')}</td>
                 </tr>
               `;
@@ -780,6 +780,15 @@ export default function AttendanceManagement() {
             🛠️ تصحيح ساعة البصمة
           </button>
 
+          {typeof onOpenLeaves === 'function' && (
+            <button
+              onClick={onOpenLeaves}
+              style={{ padding: '0.65rem 1.1rem', background: 'rgba(20,184,166,0.16)', color: '#5eead4', border: '1px solid rgba(20,184,166,0.4)', borderRadius: '12px', fontSize: '0.88rem', fontWeight: '800', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '0.4rem' }}
+            >
+              🏖️ طلبات الإجازات
+            </button>
+          )}
+
           <button
             onClick={handleLivePing}
             style={{ padding: '0.65rem 1.1rem', background: '#0284c7', color: '#ffffff', border: 'none', borderRadius: '12px', fontSize: '0.88rem', fontWeight: '800', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '0.4rem', boxShadow: '0 4px 12px rgba(2,132,199,0.25)' }}
@@ -877,11 +886,13 @@ export default function AttendanceManagement() {
               className="input-field"
               value={statusFilter}
               onChange={(e) => setStatusFilter(e.target.value)}
-              style={{ width: '140px' }}
+              style={{ width: '165px' }}
             >
               <option value="جميع الحالات">جميع الحالات</option>
               <option value="present">🟢 حاضر في الموعد</option>
               <option value="late">🟠 متأخر</option>
+              <option value="excused">🏖️ إجازة معتمدة</option>
+              <option value="absent">🔴 غياب / بدون أجر</option>
             </select>
             <input
               type="text"
@@ -1025,17 +1036,28 @@ export default function AttendanceManagement() {
                       })()}
                     </td>
                     <td style={{ padding: '0.8rem', textAlign: 'center' }}>
-                      <span style={{
-                        padding: '0.25rem 0.65rem',
-                        borderRadius: '10px',
-                        fontSize: '0.78rem',
-                        fontWeight: '800',
-                        backgroundColor: a.status === 'present' ? 'rgba(16,185,129,0.15)' : 'rgba(245,158,11,0.15)',
-                        color: a.status === 'present' ? '#4ade80' : '#fb923c',
-                        border: `1px solid ${a.status === 'present' ? 'rgba(16,185,129,0.3)' : 'rgba(245,158,11,0.3)'}`
-                      }}>
-                        {a.status === 'present' ? '🟢 حاضر' : '🟠 متأخر'}
-                      </span>
+                      {(() => {
+                        const statusCfg = a.status === 'present'
+                          ? { bg: 'rgba(16,185,129,0.15)', color: '#4ade80', border: 'rgba(16,185,129,0.3)', label: '🟢 حاضر' }
+                          : a.status === 'excused'
+                            ? { bg: 'rgba(20,184,166,0.15)', color: '#2dd4bf', border: 'rgba(20,184,166,0.3)', label: '🏖️ إجازة معتمدة' }
+                            : a.status === 'absent'
+                              ? { bg: 'rgba(239,68,68,0.15)', color: '#f87171', border: 'rgba(239,68,68,0.3)', label: '🔴 غياب / بدون أجر' }
+                              : { bg: 'rgba(245,158,11,0.15)', color: '#fb923c', border: 'rgba(245,158,11,0.3)', label: '🟠 متأخر' };
+                        return (
+                          <span style={{
+                            padding: '0.25rem 0.65rem',
+                            borderRadius: '10px',
+                            fontSize: '0.78rem',
+                            fontWeight: '800',
+                            backgroundColor: statusCfg.bg,
+                            color: statusCfg.color,
+                            border: `1px solid ${statusCfg.border}`
+                          }}>
+                            {statusCfg.label}
+                          </span>
+                        );
+                      })()}
                     </td>
                     <td style={{ padding: '0.8rem', textAlign: 'center', color: '#94a3b8', fontSize: '0.85rem' }}>
                       {a.notes || '—'}
