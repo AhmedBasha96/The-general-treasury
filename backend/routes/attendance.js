@@ -78,15 +78,22 @@ function calculateScheduleMetrics(checkInDate, checkOutDate = null, schedule = n
   const endMins = parseTimeToMinutes(s.work_end_time, 17 * 60);
   const grace = Math.max(0, parseInt(s.grace_minutes, 10) || 0);
 
-  const arrivalMins = getCairoMinutesFromMidnight(checkInDate);
-  let lateMinutes = arrivalMins > (startMins + grace) ? (arrivalMins - startMins) : 0;
+  let lateMinutes = 0;
+  if (checkInDate) {
+    const inDate = new Date(checkInDate);
+    if (!isNaN(inDate.getTime())) {
+      const arrivalMins = getCairoMinutesFromMidnight(inDate);
+      lateMinutes = arrivalMins > (startMins + grace) ? (arrivalMins - startMins) : 0;
+    }
+  }
 
   let earlyLeaveMinutes = 0;
   let overtimeMinutes = 0;
 
-  if (mode === 'checkin_checkout' && checkOutDate) {
+  if (checkOutDate && (mode === 'checkin_checkout' || !checkInDate)) {
     const outDate = new Date(checkOutDate);
-    if (!isNaN(outDate.getTime()) && outDate.getTime() >= new Date(checkInDate).getTime()) {
+    const inMs = checkInDate ? new Date(checkInDate).getTime() : null;
+    if (!isNaN(outDate.getTime()) && (inMs === null || outDate.getTime() >= inMs)) {
       const outMins = getCairoMinutesFromMidnight(outDate);
       if (endMins > startMins) {
         if (outMins < endMins) {
@@ -116,8 +123,29 @@ function calculateScheduleMetrics(checkInDate, checkOutDate = null, schedule = n
   return { status, lateMinutes, earlyLeaveMinutes, overtimeMinutes };
 }
 
-// Insert first daily punch as check_in or update same-day log with check_out (>= 5 mins apart)
-async function upsertAttendancePunch(db, { rep, zkCode, punchDate, deviceName, notes = null }) {
+// Detect whether an isolated first punch of the day is actually a check-out (after shift midpoint on checkin_checkout mode)
+function shouldTreatSinglePunchAsCheckout(punchDate, schedule = null, permissions = [], explicitPunchType = null) {
+  if (explicitPunchType === 'checkout') return true;
+  if (explicitPunchType === 'checkin') return false;
+  if (!schedule || schedule.attendance_mode !== 'checkin_checkout') return false;
+
+  // If the employee has an approved late-arrival permission today, their first punch is arrival, not check-out
+  if (Array.isArray(permissions) && permissions.some(p => p.leave_type === 'half_day_late')) {
+    return false;
+  }
+
+  const startMins = parseTimeToMinutes(schedule.work_start_time, 8 * 60);
+  const endMins = parseTimeToMinutes(schedule.work_end_time, 17 * 60);
+  if (endMins <= startMins) return false;
+
+  const midMins = Math.round((startMins + endMins) / 2);
+  const thresholdMins = Math.max(midMins, startMins + 180);
+  const punchMins = getCairoMinutesFromMidnight(punchDate);
+  return punchMins >= thresholdMins;
+}
+
+// Insert first daily punch as check_in (or check_out if isolated late punch) or update same-day log (>= 5 mins apart)
+async function upsertAttendancePunch(db, { rep, zkCode, punchDate, deviceName, notes = null, punchType = null }) {
   const dateStr = formatLocalDate(punchDate);
   const repId = rep ? rep.id : null;
 
@@ -125,7 +153,7 @@ async function upsertAttendancePunch(db, { rep, zkCode, punchDate, deviceName, n
     .input('zkCode', sql.VarChar, zkCode)
     .input('dateStr', sql.VarChar, dateStr)
     .query(`
-      SELECT TOP 1 id, rep_id, check_in, check_out, status, late_minutes, early_leave_minutes, overtime_minutes
+      SELECT TOP 1 id, rep_id, check_in, check_out, status, late_minutes, early_leave_minutes, overtime_minutes, notes
       FROM attendance_logs
       WHERE zk_user_id = @zkCode AND date = @dateStr
       ORDER BY id ASC
@@ -133,13 +161,16 @@ async function upsertAttendancePunch(db, { rep, zkCode, punchDate, deviceName, n
 
   if (existingRes.recordset.length === 0) {
     const perms = await getApprovedDayPermissions(db, repId, dateStr);
-    const { status, lateMinutes, earlyLeaveMinutes, overtimeMinutes } = calculateScheduleMetrics(punchDate, null, rep, perms);
+    const asCheckout = shouldTreatSinglePunchAsCheckout(punchDate, rep, perms, punchType);
+    const initCheckIn = asCheckout ? null : punchDate;
+    const initCheckOut = asCheckout ? punchDate : null;
+    const { status, lateMinutes, earlyLeaveMinutes, overtimeMinutes } = calculateScheduleMetrics(initCheckIn, initCheckOut, rep, perms);
     await db.request()
       .input('rep_id', sql.Int, repId)
       .input('zk_user_id', sql.VarChar, zkCode)
       .input('date', sql.VarChar, dateStr)
-      .input('check_in', sql.DateTime, punchDate)
-      .input('check_out', sql.DateTime, null)
+      .input('check_in', sql.DateTime, initCheckIn)
+      .input('check_out', sql.DateTime, initCheckOut)
       .input('status', sql.VarChar, status)
       .input('late_minutes', sql.Int, lateMinutes)
       .input('early_leave_minutes', sql.Int, earlyLeaveMinutes)
@@ -158,26 +189,46 @@ async function upsertAttendancePunch(db, { rep, zkCode, punchDate, deviceName, n
     return 'skipped';
   }
 
-  const existingCheckIn = new Date(existing.check_in);
+  const existingCheckIn = existing.check_in ? new Date(existing.check_in) : null;
   const existingCheckOut = existing.check_out ? new Date(existing.check_out) : null;
   const punchMs = punchDate.getTime();
-  const inMs = existingCheckIn.getTime();
+  const inMs = existingCheckIn ? existingCheckIn.getTime() : null;
   const outMs = existingCheckOut ? existingCheckOut.getTime() : null;
 
   let newCheckIn = existingCheckIn;
   let newCheckOut = existingCheckOut;
   let timesChanged = false;
 
-  if (punchMs < inMs && (inMs - punchMs) >= MIN_CHECKOUT_DIFF_MS) {
-    // Earlier punch arrived out of order
-    newCheckIn = punchDate;
-    if (!existingCheckOut || inMs > outMs) {
-      newCheckOut = existingCheckIn;
+  if (!existingCheckIn && existingCheckOut) {
+    // Log currently has check_out only (missed/late morning check_in)
+    if (Math.abs(punchMs - outMs) < MIN_CHECKOUT_DIFF_MS) {
+      timesChanged = false;
+    } else if (punchMs < outMs) {
+      // Earlier punch arrived out of order -> becomes check_in
+      newCheckIn = punchDate;
+      timesChanged = true;
+    } else if (!existing.notes || !String(existing.notes).includes('تحويل يدوي')) {
+      // Second later punch arrived same day -> earlier punch was actually arrival
+      newCheckIn = existingCheckOut;
+      newCheckOut = punchDate;
+      timesChanged = true;
     }
-    timesChanged = true;
-  } else if ((punchMs - inMs) >= MIN_CHECKOUT_DIFF_MS && (!outMs || punchMs > outMs)) {
-    // Later punch updates check_out (latest punch of the day)
-    newCheckOut = punchDate;
+  } else if (existingCheckIn) {
+    if (punchMs < inMs && (inMs - punchMs) >= MIN_CHECKOUT_DIFF_MS) {
+      // Earlier punch arrived out of order
+      newCheckIn = punchDate;
+      if (!existingCheckOut || inMs > outMs) {
+        newCheckOut = existingCheckIn;
+      }
+      timesChanged = true;
+    } else if ((punchMs - inMs) >= MIN_CHECKOUT_DIFF_MS && (!outMs || punchMs > outMs)) {
+      // Later punch updates check_out (latest punch of the day)
+      newCheckOut = punchDate;
+      timesChanged = true;
+    }
+  } else {
+    // Neither check_in nor check_out was set
+    newCheckIn = punchDate;
     timesChanged = true;
   }
 
@@ -362,7 +413,7 @@ router.get('/', async (req, res) => {
       LEFT JOIN work_zones wz ON a.work_zone_id = wz.id
       LEFT JOIN zk_device_users du ON du.zk_user_id = a.zk_user_id
       ${where}
-      ORDER BY a.check_in DESC
+      ORDER BY COALESCE(a.check_in, a.check_out) DESC
     `);
 
     let records = result.recordset;
@@ -542,11 +593,17 @@ router.post('/import-zk', async (req, res) => {
       const matchedRep = reps.find(r => r.zk_user_id && String(r.zk_user_id).trim() === zkCode)
         || reps.find(r => r.code && String(r.code).trim() === zkCode);
 
+      const rawState = rec.punch_type || rec.type || rec.att_state;
+      const punchType = rawState === 'checkout' || rawState === 1 || rawState === '1' || rawState === 5 || rawState === '5'
+        ? 'checkout'
+        : (rawState === 'checkin' || rawState === 0 || rawState === '0' || rawState === 4 || rawState === '4' ? 'checkin' : null);
+
       const outcome = await upsertAttendancePunch(pool, {
         rep: matchedRep || null,
         zkCode,
         punchDate: checkInDate,
-        deviceName: rec.device_name || 'برنامج ZKTeco'
+        deviceName: rec.device_name || 'برنامج ZKTeco',
+        punchType
       });
 
       if (outcome === 'inserted') insertedCount++;
@@ -617,15 +674,18 @@ router.post('/iclock/cdata', handleAdmsPush);
 // 6. POST /api/attendance/manual - Add manual attendance check-in / check-out
 router.post('/manual', async (req, res) => {
   const { rep_id, zk_user_id, check_in, check_out, notes } = req.body;
-  if (!check_in) {
-    return res.status(400).json({ error: 'وقت الحضور مطلوب' });
+  if (!check_in && !check_out) {
+    return res.status(400).json({ error: 'يجب تحديد وقت الحضور أو وقت الانصراف على الأقل' });
   }
 
   try {
     const pool = getPool();
-    const checkInDate = new Date(check_in);
-    if (isNaN(checkInDate.getTime())) {
-      return res.status(400).json({ error: 'صيغة وقت الحضور غير صحيحة' });
+    let checkInDate = null;
+    if (check_in) {
+      checkInDate = new Date(check_in);
+      if (isNaN(checkInDate.getTime())) {
+        return res.status(400).json({ error: 'صيغة وقت الحضور غير صحيحة' });
+      }
     }
 
     let checkOutDate = null;
@@ -634,12 +694,12 @@ router.post('/manual', async (req, res) => {
       if (isNaN(checkOutDate.getTime())) {
         return res.status(400).json({ error: 'صيغة وقت الانصراف غير صحيحة' });
       }
-      if (checkOutDate.getTime() < checkInDate.getTime()) {
+      if (checkInDate && checkOutDate.getTime() < checkInDate.getTime()) {
         return res.status(400).json({ error: 'وقت الانصراف يجب أن يكون بعد وقت الحضور' });
       }
     }
 
-    const dateStr = formatLocalDate(checkInDate);
+    const dateStr = formatLocalDate(checkInDate || checkOutDate);
 
     let zkCode = zk_user_id ? String(zk_user_id).trim() : '';
     const parsedRepId = rep_id ? parseInt(rep_id, 10) : null;
@@ -871,7 +931,7 @@ router.get('/my-daily-checkins/:rep_id', async (req, res) => {
         FROM attendance_logs a
         LEFT JOIN work_zones wz ON a.work_zone_id = wz.id
         WHERE a.rep_id = @repId AND a.date = @dateStr
-        ORDER BY a.check_in DESC
+        ORDER BY COALESCE(a.check_in, a.check_out) DESC
       `);
 
     res.json(result.recordset);
@@ -1216,7 +1276,7 @@ router.get('/zk-mapping', async (req, res) => {
           ELSE NULL
         END AS linked_by,
         (SELECT COUNT(*) FROM attendance_logs al WHERE al.zk_user_id = z.zk_user_id) AS logs_count,
-        (SELECT MAX(al.check_in) FROM attendance_logs al WHERE al.zk_user_id = z.zk_user_id) AS last_check_in
+        (SELECT MAX(COALESCE(al.check_in, al.check_out)) FROM attendance_logs al WHERE al.zk_user_id = z.zk_user_id) AS last_check_in
       FROM AllZkIds z
       LEFT JOIN zk_device_users du ON du.zk_user_id = z.zk_user_id
       OUTER APPLY (
@@ -1462,10 +1522,10 @@ router.post('/shift-hours', async (req, res) => {
 
       let updatedCount = 0;
       for (const log of logsRes.recordset) {
-        if (!log.check_in) continue;
-        const newCheckIn = new Date(new Date(log.check_in).getTime() + offsetMs);
+        if (!log.check_in && !log.check_out) continue;
+        const newCheckIn = log.check_in ? new Date(new Date(log.check_in).getTime() + offsetMs) : null;
         const newCheckOut = log.check_out ? new Date(new Date(log.check_out).getTime() + offsetMs) : null;
-        const newDate = formatLocalDate(newCheckIn);
+        const newDate = formatLocalDate(newCheckIn || newCheckOut);
 
         if (log.status === 'absent' || log.status === 'excused') {
           await transaction.request()
@@ -1543,7 +1603,7 @@ router.post('/clear-phantom-checkouts', async (req, res) => {
   try {
     const pool = getPool();
     const request = pool.request();
-    let whereClause = `WHERE a.check_out IS NOT NULL AND ABS(DATEDIFF(MINUTE, a.check_in, a.check_out) - 720) <= 5`;
+    let whereClause = `WHERE a.check_in IS NOT NULL AND a.check_out IS NOT NULL AND ABS(DATEDIFF(MINUTE, a.check_in, a.check_out) - 720) <= 5`;
     if (date_filter && typeof date_filter === 'string' && date_filter.trim()) {
       whereClause += ` AND a.date = @dateFilter`;
       request.input('dateFilter', sql.VarChar(20), date_filter.trim());
@@ -1612,6 +1672,199 @@ router.post('/clear-phantom-checkouts', async (req, res) => {
   } catch (error) {
     console.error('Error clearing phantom checkouts:', error);
     res.status(500).json({ error: 'فشل تنظيف سجلات الانصراف المكررة' });
+  }
+});
+
+// 19. POST /api/attendance/:id/toggle-punch-type - Flip a single-punch log between check-in only and check-out only
+router.post('/:id/toggle-punch-type', async (req, res) => {
+  const parsedId = parseInt(req.params.id, 10);
+  if (isNaN(parsedId)) {
+    return res.status(400).json({ error: 'معرف السجل غير صالح' });
+  }
+
+  try {
+    const pool = getPool();
+    const logRes = await pool.request()
+      .input('id', sql.Int, parsedId)
+      .query(`
+        SELECT
+          a.id, a.rep_id, a.zk_user_id, a.date, a.check_in, a.check_out, a.status, a.notes,
+          r.id AS matched_rep_id, r.name AS rep_name, r.attendance_mode, r.work_start_time, r.work_end_time, r.grace_minutes
+        FROM attendance_logs a
+        OUTER APPLY (
+          SELECT TOP 1 id, name, attendance_mode, work_start_time, work_end_time, grace_minutes
+          FROM representatives
+          WHERE id = a.rep_id OR zk_user_id = a.zk_user_id OR code = a.zk_user_id
+          ORDER BY CASE WHEN id = a.rep_id THEN 0 WHEN zk_user_id = a.zk_user_id THEN 1 ELSE 2 END, id ASC
+        ) r
+        WHERE a.id = @id
+      `);
+
+    if (logRes.recordset.length === 0) {
+      return res.status(404).json({ error: 'سجل الحضور غير موجود' });
+    }
+
+    const row = logRes.recordset[0];
+    if (row.status === 'absent' || row.status === 'excused') {
+      return res.status(400).json({ error: 'لا يمكن تحويل نوع البصمة لسجل غياب أو إجازة معتمدة' });
+    }
+    if (row.check_in && row.check_out) {
+      return res.status(400).json({ error: 'هذا السجل يحتوي على وقت حضور ووقت انصراف معاً بالفعل' });
+    }
+    if (!row.check_in && !row.check_out) {
+      return res.status(400).json({ error: 'السجل لا يحتوي على وقت بصمة للتحويل' });
+    }
+
+    const toCheckout = Boolean(row.check_in && !row.check_out);
+    const punchTime = new Date(toCheckout ? row.check_in : row.check_out);
+    const newCheckIn = toCheckout ? null : punchTime;
+    const newCheckOut = toCheckout ? punchTime : null;
+
+    const targetRepId = row.rep_id || row.matched_rep_id || null;
+    const schedule = targetRepId ? {
+      attendance_mode: row.attendance_mode,
+      work_start_time: row.work_start_time,
+      work_end_time: row.work_end_time,
+      grace_minutes: row.grace_minutes
+    } : null;
+
+    const perms = await getApprovedDayPermissions(pool, targetRepId, row.date);
+    const { status, lateMinutes, earlyLeaveMinutes, overtimeMinutes } = calculateScheduleMetrics(newCheckIn, newCheckOut, schedule, perms);
+
+    const existingNotes = (row.notes || '').replace(/\s*\|?\s*تحويل يدوي: (انصراف فقط|حضور فقط)/g, '').trim();
+    const tag = toCheckout ? 'تحويل يدوي: انصراف فقط' : 'تحويل يدوي: حضور فقط';
+    const nextNotes = existingNotes ? `${existingNotes} | ${tag}` : tag;
+
+    await pool.request()
+      .input('id', sql.Int, row.id)
+      .input('rep_id', sql.Int, targetRepId)
+      .input('check_in', sql.DateTime, newCheckIn)
+      .input('check_out', sql.DateTime, newCheckOut)
+      .input('status', sql.VarChar, status)
+      .input('late_minutes', sql.Int, lateMinutes)
+      .input('early_leave_minutes', sql.Int, earlyLeaveMinutes)
+      .input('overtime_minutes', sql.Int, overtimeMinutes)
+      .input('notes', sql.NVarChar, nextNotes)
+      .query(`
+        UPDATE attendance_logs
+        SET rep_id = @rep_id,
+            check_in = @check_in,
+            check_out = @check_out,
+            status = @status,
+            late_minutes = @late_minutes,
+            early_leave_minutes = @early_leave_minutes,
+            overtime_minutes = @overtime_minutes,
+            notes = @notes
+        WHERE id = @id
+      `);
+
+    try {
+      await logAuditLog(req, 'تحويل بصمة منفردة بين الحضور والانصراف', 'attendance', row.id, {
+        rep_name: row.rep_name || row.zk_user_id,
+        date: row.date,
+        converted_to: toCheckout ? 'check_out_only' : 'check_in_only'
+      });
+    } catch {}
+
+    res.json({
+      success: true,
+      convertedTo: toCheckout ? 'checkout' : 'checkin',
+      message: toCheckout
+        ? '✅ تم تحويل البصمة إلى (انصراف فقط) وإلغاء تأخير الحضور بنجاح'
+        : '✅ تم تحويل البصمة إلى (حضور فقط) وإعادة حساب التأخير بنجاح'
+    });
+  } catch (error) {
+    console.error('Error toggling punch type:', error);
+    res.status(500).json({ error: 'فشل تحويل نوع البصمة' });
+  }
+});
+
+// 20. POST /api/attendance/fix-single-checkouts - Convert isolated afternoon/evening biometric punches to check-out only
+router.post('/fix-single-checkouts', async (req, res) => {
+  const { date_filter } = req.body || {};
+  try {
+    const pool = getPool();
+    const request = pool.request();
+    let whereClause = `
+      WHERE a.check_in IS NOT NULL
+        AND a.check_out IS NULL
+        AND a.status IN ('present', 'late')
+        AND (a.checkin_method IS NULL OR a.checkin_method <> 'mobile_gps')
+        AND a.zk_user_id <> 'MANUAL'
+        AND r.attendance_mode = 'checkin_checkout'
+        AND (a.notes IS NULL OR a.notes NOT LIKE N'%تحويل يدوي%')
+    `;
+    if (date_filter && typeof date_filter === 'string' && date_filter.trim()) {
+      whereClause += ` AND a.date = @dateFilter`;
+      request.input('dateFilter', sql.VarChar(20), date_filter.trim());
+    }
+
+    const rowsRes = await request.query(`
+      SELECT
+        a.id, a.rep_id, a.date, a.check_in, a.notes,
+        r.id AS matched_rep_id, r.attendance_mode, r.work_start_time, r.work_end_time, r.grace_minutes
+      FROM attendance_logs a
+      OUTER APPLY (
+        SELECT TOP 1 id, attendance_mode, work_start_time, work_end_time, grace_minutes
+        FROM representatives
+        WHERE id = a.rep_id OR zk_user_id = a.zk_user_id OR code = a.zk_user_id
+        ORDER BY CASE WHEN id = a.rep_id THEN 0 WHEN zk_user_id = a.zk_user_id THEN 1 ELSE 2 END, id ASC
+      ) r
+      ${whereClause}
+    `);
+
+    let convertedCount = 0;
+    for (const row of rowsRes.recordset) {
+      const repId = row.rep_id || row.matched_rep_id;
+      const schedule = {
+        attendance_mode: row.attendance_mode,
+        work_start_time: row.work_start_time,
+        work_end_time: row.work_end_time,
+        grace_minutes: row.grace_minutes
+      };
+      const perms = await getApprovedDayPermissions(pool, repId, row.date);
+      if (!shouldTreatSinglePunchAsCheckout(row.check_in, schedule, perms)) continue;
+
+      const { status, lateMinutes, earlyLeaveMinutes, overtimeMinutes } = calculateScheduleMetrics(null, row.check_in, schedule, perms);
+      await pool.request()
+        .input('id', sql.Int, row.id)
+        .input('rep_id', sql.Int, repId || null)
+        .input('check_out', sql.DateTime, row.check_in)
+        .input('status', sql.VarChar, status)
+        .input('late_minutes', sql.Int, lateMinutes)
+        .input('early_leave_minutes', sql.Int, earlyLeaveMinutes)
+        .input('overtime_minutes', sql.Int, overtimeMinutes)
+        .query(`
+          UPDATE attendance_logs
+          SET rep_id = @rep_id,
+              check_in = NULL,
+              check_out = @check_out,
+              status = @status,
+              late_minutes = @late_minutes,
+              early_leave_minutes = @early_leave_minutes,
+              overtime_minutes = @overtime_minutes
+          WHERE id = @id
+        `);
+      convertedCount++;
+    }
+
+    try {
+      await logAuditLog(req, 'فرز البصمات المسائية المنفردة كانصراف فقط', 'attendance', null, {
+        date_filter: date_filter || 'all',
+        converted_count: convertedCount
+      });
+    } catch {}
+
+    res.json({
+      success: true,
+      convertedCount,
+      message: convertedCount > 0
+        ? `✅ تم تحويل ${convertedCount} بصمة مسائية منفردة إلى (انصراف فقط) وإعادة حساب التأخيرات`
+        : 'لا توجد بصمات مسائية منفردة تحتاج لتحويل في هذا النطاق'
+    });
+  } catch (error) {
+    console.error('Error fixing single checkouts:', error);
+    res.status(500).json({ error: 'فشل فرز بصمات الانصراف المنفردة' });
   }
 });
 

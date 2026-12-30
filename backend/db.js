@@ -667,7 +667,7 @@ async function createTables() {
             rep_id INT NULL,
             zk_user_id VARCHAR(50) NOT NULL,
             date VARCHAR(20) NOT NULL,
-            check_in DATETIME NOT NULL,
+            check_in DATETIME NULL,
             status VARCHAR(20) DEFAULT 'present',
             late_minutes INT DEFAULT 0,
             device_name NVARCHAR(100) DEFAULT N'جهاز البصمة الرئيسي',
@@ -703,6 +703,11 @@ async function createTables() {
         IF NOT EXISTS (SELECT * FROM sys.columns WHERE object_id = OBJECT_ID('attendance_logs') AND name = 'check_out')
         BEGIN
           ALTER TABLE attendance_logs ADD check_out DATETIME NULL;
+        END
+        -- Allow NULL check_in when an employee only punches check-out without a morning check-in
+        IF EXISTS (SELECT 1 FROM sys.columns WHERE object_id = OBJECT_ID('attendance_logs') AND name = 'check_in' AND is_nullable = 0)
+        BEGIN
+          ALTER TABLE attendance_logs ALTER COLUMN check_in DATETIME NULL;
         END
         IF NOT EXISTS (SELECT * FROM sys.columns WHERE object_id = OBJECT_ID('attendance_logs') AND name = 'early_leave_minutes')
         BEGIN

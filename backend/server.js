@@ -5506,7 +5506,7 @@ app.get('/api/payroll/employee-details/:repId', async (req, res) => {
         LEFT JOIN work_zones wz ON a.work_zone_id = wz.id
         WHERE (a.rep_id = @repId OR (@zkId <> '' AND a.zk_user_id = @zkId))
           AND a.date >= @startD AND a.date < @endD
-        ORDER BY a.date DESC, a.check_in DESC
+        ORDER BY a.date DESC, COALESCE(a.check_in, a.check_out) DESC
       `);
     const attendanceLogs = attLogsRes.recordset;
 

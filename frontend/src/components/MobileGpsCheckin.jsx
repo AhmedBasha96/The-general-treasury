@@ -191,9 +191,15 @@ export default function MobileGpsCheckin({ currentUser }) {
                   <div style={{ color: '#94a3b8', fontSize: '0.76rem', marginTop: '0.2rem' }}>{c.notes || '—'}</div>
                 </div>
                 <div style={{ textAlign: 'left' }}>
-                  <div style={{ color: '#38bdf8', fontWeight: 'bold' }}>
-                    حضور: {new Date(c.check_in).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' })}
-                  </div>
+                  {c.check_in ? (
+                    <div style={{ color: '#38bdf8', fontWeight: 'bold' }}>
+                      حضور: {new Date(c.check_in).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' })}
+                    </div>
+                  ) : (
+                    <div style={{ color: '#fbbf24', fontSize: '0.78rem', fontWeight: 'bold' }}>
+                      ⚠️ لم يسجل حضور
+                    </div>
+                  )}
                   {c.check_out && (
                     <div style={{ color: '#4ade80', fontWeight: 'bold' }}>
                       انصراف: {new Date(c.check_out).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' })}

@@ -628,7 +628,7 @@ export default function DriverPortal({ user, onLogout }) {
 
                   <div style={{ textAlign: 'left' }}>
                     <span style={{ padding: '0.2rem 0.6rem', borderRadius: '8px', background: '#dcfce7', color: '#16a34a', fontWeight: 'bold', fontSize: '0.8rem' }}>
-                      ⏱️ {new Date(item.check_in).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' })}
+                      ⏱️ {new Date(item.check_in || item.check_out).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' })}
                     </span>
                   </div>
                 </div>
