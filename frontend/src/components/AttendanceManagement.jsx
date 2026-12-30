@@ -707,7 +707,7 @@ export default function AttendanceManagement() {
             ⏰ مواعيد الحضور والانصراف
           </button>
 
-          <button 
+          <button
             onClick={handleLivePing}
             style={{ padding: '0.65rem 1.1rem', background: '#0284c7', color: '#ffffff', border: 'none', borderRadius: '12px', fontSize: '0.88rem', fontWeight: '800', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '0.4rem', boxShadow: '0 4px 12px rgba(2,132,199,0.25)' }}
           >
