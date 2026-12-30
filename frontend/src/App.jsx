@@ -8,6 +8,7 @@ import LoanManagement from './components/LoanManagement';
 import PayrollManagement from './components/PayrollManagement';
 import OwnerAccountManagement from './components/OwnerAccountManagement';
 import LeaveManagement from './components/LeaveManagement';
+import EmployeeSalaryDetails from './components/EmployeeSalaryDetails';
 
 const compressImage = (file, maxWidth = 1000, maxHeight = 1000, quality = 0.6) => {
   return new Promise((resolve, reject) => {
@@ -2947,6 +2948,12 @@ ${tx.notes ? `<div class="notes-box"><strong>ملاحظات:</strong>${tx.notes}
                     {repPolicyCount} لائحة
                   </span>
                 )}
+              </button>
+              <button
+                className={`sidebar-tab-btn ${activeTab === 'rep-salary' ? 'active' : ''}`}
+                onClick={() => { setActiveTab('rep-salary'); setMobileMenuOpen(false); }}
+              >
+                <span>💵 تفاصيل راتبي والخصومات</span>
               </button>
             </>
           ) : (
@@ -5947,6 +5954,16 @@ ${tx.notes ? `<div class="notes-box"><strong>ملاحظات:</strong>${tx.notes}
           {/* EMPLOYEE LEAVES TAB (Representative / Driver) */}
           {activeTab === 'rep-leaves' && currentUser.role === 'representative' && (
             <LeaveManagement currentUser={currentUser} onPendingCountChange={() => loadRepPolicyCount(currentUser.id)} />
+          )}
+
+          {/* EMPLOYEE FULL SALARY DETAILS TAB (Representative / Driver) */}
+          {activeTab === 'rep-salary' && currentUser.role === 'representative' && (
+            <div style={{ padding: '0.5rem' }}>
+              <EmployeeSalaryDetails
+                repId={currentUser.id}
+                onRequestLeave={() => setActiveTab('rep-leaves')}
+              />
+            </div>
           )}
 
           {/* NEW TRANSACTION TAB */}

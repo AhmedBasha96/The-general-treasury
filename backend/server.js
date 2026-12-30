@@ -5343,6 +5343,247 @@ app.put('/api/payroll/items/:id', async (req, res) => {
   }
 });
 
+// GET /api/payroll/employee-details/:repId - Full salary breakdown (lateness, deductions, policy days, leaves, loans)
+app.get('/api/payroll/employee-details/:repId', async (req, res) => {
+  const repId = parseInt(req.params.repId, 10);
+  if (isNaN(repId)) {
+    return res.status(400).json({ error: 'معرف الموظف غير صالح' });
+  }
+
+  const nowCairo = leavesRouter.getCairoTodayStr();
+  const defaultYear = parseInt(nowCairo.slice(0, 4), 10);
+  const defaultMonth = parseInt(nowCairo.slice(5, 7), 10);
+  const y = parseInt(req.query.year, 10) || defaultYear;
+  const m = parseInt(req.query.month, 10) || defaultMonth;
+  if (m < 1 || m > 12) {
+    return res.status(400).json({ error: 'الشهر غير صالح' });
+  }
+
+  const startDateStr = `${y}-${String(m).padStart(2, '0')}-01`;
+  const nextMonthY = m === 12 ? y + 1 : y;
+  const nextMonthM = m === 12 ? 1 : m + 1;
+  const endDateStr = `${nextMonthY}-${String(nextMonthM).padStart(2, '0')}-01`;
+  const lastDayObj = new Date(Date.UTC(y, m, 0));
+  const inclusiveMonthEndStr = `${lastDayObj.getUTCFullYear()}-${String(lastDayObj.getUTCMonth() + 1).padStart(2, '0')}-${String(lastDayObj.getUTCDate()).padStart(2, '0')}`;
+
+  try {
+    const pool = getPool();
+
+    // 1. Employee + Salary Profile
+    const empRes = await pool.request()
+      .input('repId', sql.Int, repId)
+      .query(`
+        SELECT
+          r.id, r.code, r.name, r.phone, r.classification, r.zk_user_id,
+          ISNULL(r.attendance_mode, 'checkin_only') AS attendance_mode,
+          ISNULL(r.work_start_time, '08:00') AS work_start_time,
+          ISNULL(r.work_end_time, '17:00') AS work_end_time,
+          ISNULL(r.grace_minutes, 0) AS grace_minutes,
+          ISNULL(p.basic_salary, 0) AS basic_salary,
+          ISNULL(p.transport_allowance, 0) AS transport_allowance,
+          ISNULL(p.housing_allowance, 0) AS housing_allowance,
+          ISNULL(p.other_allowance, 0) AS other_allowance,
+          ISNULL(p.commission_rate, 0) AS commission_rate,
+          ISNULL(p.overtime_hourly_rate, 0) AS overtime_hourly_rate,
+          ISNULL(p.absence_day_rate, 0) AS absence_day_rate,
+          ISNULL(p.policy_day_rate, 0) AS policy_day_rate
+        FROM representatives r
+        LEFT JOIN employee_salary_profiles p ON r.id = p.rep_id
+        WHERE r.id = @repId
+      `);
+
+    if (empRes.recordset.length === 0) {
+      return res.status(404).json({ error: 'الموظف غير موجود' });
+    }
+    const emp = empRes.recordset[0];
+    const zkId = emp.zk_user_id ? String(emp.zk_user_id).trim() : '';
+
+    // 2. Existing generated payroll item for this month (if any)
+    const runItemRes = await pool.request()
+      .input('repId', sql.Int, repId)
+      .input('y', sql.Int, y)
+      .input('m', sql.Int, m)
+      .query(`
+        SELECT TOP 1
+          i.*, pr.title AS run_title, pr.status AS run_status, pr.disbursed_at, pr.payment_method
+        FROM payroll_items i
+        JOIN payroll_runs pr ON i.payroll_run_id = pr.id
+        WHERE i.rep_id = @repId AND pr.year = @y AND pr.month = @m
+        ORDER BY pr.id DESC
+      `);
+    const payrollItem = runItemRes.recordset[0] || null;
+
+    // 3. Detailed attendance logs in this month
+    const attLogsRes = await pool.request()
+      .input('repId', sql.Int, repId)
+      .input('zkId', sql.VarChar(50), zkId)
+      .input('startD', sql.VarChar(20), startDateStr)
+      .input('endD', sql.VarChar(20), endDateStr)
+      .query(`
+        SELECT id, date, check_in, check_out, status, late_minutes, early_leave_minutes, overtime_minutes, device_name, notes
+        FROM attendance_logs
+        WHERE (rep_id = @repId OR (@zkId <> '' AND zk_user_id = @zkId))
+          AND date >= @startD AND date < @endD
+        ORDER BY date DESC, check_in DESC
+      `);
+    const attendanceLogs = attLogsRes.recordset;
+
+    // 4. Policy days ("لائحة" - unexcused absences without approved leave)
+    const policyDays = await leavesRouter.getPolicyAbsenceDays(pool, {
+      repId,
+      startDate: startDateStr,
+      endDate: inclusiveMonthEndStr
+    });
+    const policyDateSet = new Set(policyDays.map(p => p.date));
+
+    // 5. Leave requests overlapping this month
+    const leavesRes = await pool.request()
+      .input('repId', sql.Int, repId)
+      .input('startD', sql.VarChar(20), startDateStr)
+      .input('endD', sql.VarChar(20), inclusiveMonthEndStr)
+      .query(`
+        SELECT id, leave_type, is_paid, start_date, end_date, days_count, reason, status, decision_note, reviewed_by_name, created_at
+        FROM leave_requests
+        WHERE rep_id = @repId AND start_date <= @endD AND end_date >= @startD
+        ORDER BY created_at DESC
+      `);
+
+    // 6. Scheduled loans & installments for this employee
+    const loansRes = await pool.request()
+      .input('repName', sql.NVarChar, emp.name)
+      .query(`
+        SELECT
+          l.id, l.title, l.loan_type, l.total_amount, l.installment_amount, l.total_installments, l.start_date, l.status, l.notes,
+          (SELECT COUNT(*) FROM loan_installments WHERE loan_id = l.id AND status = 'paid') AS paid_installments,
+          (SELECT ISNULL(SUM(paid_amount), 0) FROM loan_installments WHERE loan_id = l.id AND status = 'paid') AS total_paid_amount,
+          (SELECT ISNULL(SUM(amount), 0) FROM loan_installments WHERE loan_id = l.id AND status = 'pending') AS remaining_amount
+        FROM loans l
+        WHERE l.entity_name = @repName
+        ORDER BY l.created_at DESC
+      `);
+
+    const monthInstRes = await pool.request()
+      .input('repName', sql.NVarChar, emp.name)
+      .input('startD', sql.VarChar(20), startDateStr)
+      .input('endD', sql.VarChar(20), endDateStr)
+      .query(`
+        SELECT i.id, i.loan_id, l.title AS loan_title, i.installment_number, i.due_date, i.amount, i.status, i.paid_amount, i.paid_date
+        FROM loan_installments i
+        JOIN loans l ON i.loan_id = l.id
+        WHERE l.entity_name = @repName AND i.due_date >= @startD AND i.due_date < @endD
+        ORDER BY i.due_date ASC
+      `);
+
+    // 7. Direct treasury/bank salary advances (transactions with withdrawal_sub_type = 'loan')
+    const safeLoansRes = await pool.request()
+      .input('repId', sql.Int, repId)
+      .input('startD', sql.VarChar(20), startDateStr)
+      .input('endD', sql.VarChar(20), endDateStr)
+      .query(`
+        SELECT id, amount, date, payment_method, withdrawal_sub_type, status, notes
+        FROM transactions
+        WHERE rep_id = @repId
+          AND type = 'withdrawal'
+          AND withdrawal_sub_type = 'loan'
+          AND (status IN ('approved', 'disbursed') OR status IS NULL)
+        ORDER BY date DESC
+      `);
+    const allSafeLoans = safeLoansRes.recordset;
+    const monthSafeLoans = allSafeLoans.filter(t => {
+      const d = new Date(t.date).toISOString().slice(0, 10);
+      return d >= startDateStr && d < endDateStr;
+    });
+
+    // 8. Deposits / sales commission in month
+    const depositsRes = await pool.request()
+      .input('repId', sql.Int, repId)
+      .input('startD', sql.VarChar(20), startDateStr)
+      .input('endD', sql.VarChar(20), endDateStr)
+      .query(`
+        SELECT ISNULL(SUM(amount), 0) AS total
+        FROM transactions
+        WHERE rep_id = @repId AND type = 'deposit'
+          AND date >= @startD AND date < @endD
+          AND (status IN ('approved', 'disbursed') OR status IS NULL)
+      `);
+    const totalSales = Number(depositsRes.recordset[0]?.total) || 0;
+
+    // 9. Compute live summary (used for current month preview or alongside saved payrollItem)
+    const basic = Number(emp.basic_salary) || 0;
+    const allowances = (Number(emp.transport_allowance) || 0) + (Number(emp.housing_allowance) || 0) + (Number(emp.other_allowance) || 0);
+    const commissionAmt = (totalSales * (Number(emp.commission_rate) || 0)) / 100;
+
+    const totalLateOnlyMins = attendanceLogs.reduce((s, a) => s + (Number(a.late_minutes) || 0), 0);
+    const totalEarlyLeaveMins = attendanceLogs.reduce((s, a) => s + (Number(a.early_leave_minutes) || 0), 0);
+    const totalDelayMins = totalLateOnlyMins + totalEarlyLeaveMins;
+    const totalOvertimeMins = attendanceLogs.reduce((s, a) => s + (Number(a.overtime_minutes) || 0), 0);
+    const overtimeAmt = (Number(emp.overtime_hourly_rate) > 0 && totalOvertimeMins > 0)
+      ? (totalOvertimeMins / 60) * Number(emp.overtime_hourly_rate)
+      : 0;
+
+    const absentDatesSet = new Set(attendanceLogs.filter(a => a.status === 'absent' && !policyDateSet.has(a.date)).map(a => a.date));
+    const absenceDays = absentDatesSet.size;
+    const policyDaysCount = policyDays.length;
+
+    const absenceRate = Number(emp.absence_day_rate) > 0 ? Number(emp.absence_day_rate) : (basic > 0 ? basic / 30 : 0);
+    const policyRate = Number(emp.policy_day_rate) > 0 ? Number(emp.policy_day_rate) : (absenceRate * 2);
+
+    const absenceDeduction = absenceDays * absenceRate;
+    const policyDeduction = policyDaysCount * policyRate;
+    const lateDeduction = (totalDelayMins / 60) * (basic > 0 ? (basic / 30 / 8) : 0);
+    const pendingInstallmentDue = monthInstRes.recordset
+      .filter(i => i.status === 'pending')
+      .reduce((s, i) => s + (Number(i.amount) || 0), 0);
+
+    const bonusAmount = payrollItem ? (Number(payrollItem.bonus_amount) || 0) : 0;
+    const otherDeduction = payrollItem ? (Number(payrollItem.other_deduction) || 0) : 0;
+
+    const liveNetSalary = Math.max(0,
+      (basic + allowances + commissionAmt + overtimeAmt + bonusAmount) -
+      (absenceDeduction + policyDeduction + lateDeduction + pendingInstallmentDue + otherDeduction)
+    );
+
+    res.json({
+      period: { year: y, month: m, startDate: startDateStr, endDate: inclusiveMonthEndStr },
+      employee: emp,
+      payrollItem,
+      summary: {
+        basic_salary: basic,
+        allowances,
+        total_sales: totalSales,
+        commission_amount: commissionAmt,
+        overtime_minutes: totalOvertimeMins,
+        overtime_amount: overtimeAmt,
+        late_only_minutes: totalLateOnlyMins,
+        early_leave_minutes: totalEarlyLeaveMins,
+        total_delay_minutes: totalDelayMins,
+        late_deduction: payrollItem ? Number(payrollItem.late_deduction) : lateDeduction,
+        absence_days: payrollItem ? Number(payrollItem.absence_days) : absenceDays,
+        absence_day_rate: absenceRate,
+        absence_deduction: payrollItem ? Number(payrollItem.absence_deduction) : absenceDeduction,
+        policy_days: payrollItem ? Number(payrollItem.policy_days || 0) : policyDaysCount,
+        policy_day_rate: policyRate,
+        policy_deduction: payrollItem ? Number(payrollItem.policy_deduction || 0) : policyDeduction,
+        loan_deduction: payrollItem ? Number(payrollItem.loan_deduction) : pendingInstallmentDue,
+        safe_loans_month_total: monthSafeLoans.reduce((s, t) => s + (Number(t.amount) || 0), 0),
+        total_loans_remaining: loansRes.recordset.reduce((s, l) => s + (Number(l.remaining_amount) || 0), 0),
+        bonus_amount: bonusAmount,
+        other_deduction: otherDeduction,
+        net_salary: payrollItem ? Number(payrollItem.net_salary) : liveNetSalary
+      },
+      attendanceLogs,
+      policyDays,
+      leaves: leavesRes.recordset,
+      loans: loansRes.recordset,
+      monthInstallments: monthInstRes.recordset,
+      safeLoans: allSafeLoans
+    });
+  } catch (error) {
+    console.error('Error fetching employee salary details:', error);
+    res.status(500).json({ error: 'حدث خطأ أثناء جلب تفاصيل راتب الموظف' });
+  }
+});
+
 // POST /api/payroll/runs/:id/disburse - Finalize and disburse payroll run from Safe or Bank
 app.post('/api/payroll/runs/:id/disburse', async (req, res) => {
   const runId = req.params.id;

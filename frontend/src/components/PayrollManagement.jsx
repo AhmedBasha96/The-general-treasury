@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import EmployeeSalaryDetails from './EmployeeSalaryDetails';
 
 export default function PayrollManagement({ currentUser, banks = [], onRefreshDashboard }) {
   const [subTab, setSubTab] = useState('runs'); // 'runs' | 'profiles' | 'history'
@@ -54,6 +55,7 @@ export default function PayrollManagement({ currentUser, banks = [], onRefreshDa
 
   // Payslip Print Modal State
   const [printingPayslip, setPrintingPayslip] = useState(null);
+  const [detailsRepId, setDetailsRepId] = useState(null);
 
   useEffect(() => {
     loadAuxData();
@@ -786,6 +788,15 @@ export default function PayrollManagement({ currentUser, banks = [], onRefreshDa
                                 <button
                                   type="button"
                                   className="btn btn-secondary"
+                                  style={{ padding: '0.35rem 0.7rem', fontSize: '0.8rem', color: '#38bdf8', borderColor: 'rgba(56,189,248,0.35)', background: 'rgba(56,189,248,0.08)' }}
+                                  onClick={() => setDetailsRepId(item.rep_id)}
+                                >
+                                  📊 التفاصيل الكاملة
+                                </button>
+
+                                <button
+                                  type="button"
+                                  className="btn btn-secondary"
                                   style={{ padding: '0.35rem 0.7rem', fontSize: '0.8rem', color: '#06b6d4', borderColor: 'rgba(6,182,212,0.3)', background: 'rgba(6,182,212,0.08)' }}
                                   onClick={() => setPrintingPayslip(item)}
                                 >
@@ -924,14 +935,24 @@ export default function PayrollManagement({ currentUser, banks = [], onRefreshDa
                     </td>
                     <td><span style={{ fontSize: '0.85rem', color: 'var(--text-muted)' }}>{p.notes || '—'}</span></td>
                     <td>
-                      <button
-                        type="button"
-                        className="btn btn-secondary"
-                        style={{ padding: '0.4rem 0.85rem', fontSize: '0.85rem', color: 'var(--primary)', borderColor: 'rgba(14,165,233,0.3)' }}
-                        onClick={() => setEditingProfile(p)}
-                      >
-                        ⚙️ إعداد الراتب والبدلات
-                      </button>
+                      <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap' }}>
+                        <button
+                          type="button"
+                          className="btn btn-secondary"
+                          style={{ padding: '0.4rem 0.85rem', fontSize: '0.85rem', color: 'var(--primary)', borderColor: 'rgba(14,165,233,0.3)' }}
+                          onClick={() => setEditingProfile(p)}
+                        >
+                          ⚙️ إعداد الراتب والبدلات
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-secondary"
+                          style={{ padding: '0.4rem 0.85rem', fontSize: '0.85rem', color: '#38bdf8', borderColor: 'rgba(56,189,248,0.35)' }}
+                          onClick={() => setDetailsRepId(p.rep_id)}
+                        >
+                          📊 التفاصيل الكاملة
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -1300,6 +1321,20 @@ export default function PayrollManagement({ currentUser, banks = [], onRefreshDa
               <button type="button" className="btn btn-primary" onClick={() => window.print()} style={{ padding: '0.65rem 1.25rem', fontWeight: 800 }}>🖨️ طباعة القسيمة</button>
             </div>
 
+          </div>
+        </div>
+      )}
+
+      {/* FULL EMPLOYEE SALARY DETAILS MODAL */}
+      {detailsRepId && (
+        <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(15,23,42,0.88)', backdropFilter: 'blur(8px)', display: 'flex', alignItems: 'flex-start', justifyContent: 'center', zIndex: 1150, padding: '1.5rem 1rem', overflowY: 'auto' }}>
+          <div style={{ background: 'linear-gradient(145deg, #1e293b 0%, #0f172a 100%)', borderRadius: '24px', maxWidth: '1080px', width: '100%', padding: '1.5rem', border: '1px solid rgba(255,255,255,0.14)', boxShadow: '0 25px 50px -12px rgba(0,0,0,0.65)' }}>
+            <EmployeeSalaryDetails
+              repId={detailsRepId}
+              initialYear={selectedRun?.year}
+              initialMonth={selectedRun?.month}
+              onClose={() => setDetailsRepId(null)}
+            />
           </div>
         </div>
       )}
