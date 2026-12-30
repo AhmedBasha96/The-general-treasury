@@ -1014,7 +1014,7 @@ ${tx.notes ? `<div class="notes-box"><strong>ملاحظات:</strong>${tx.notes}
   const [supervisorSuccess, setSupervisorSuccess] = useState('');
 
   // New Representative Form State
-  const [newRep, setNewRep] = useState({ code: '', name: '', phone: '', type: 'retail', classification: 'retail_rep', zk_user_id: '', agency_id: '', supervisor_id: '', assigned_work_zone_id: '', password: '' });
+  const [newRep, setNewRep] = useState({ code: '', name: '', phone: '', type: 'retail', classification: 'retail_rep', zk_user_id: '', agency_id: '', supervisor_id: '', assigned_work_zone_id: '', attendance_mode: 'checkin_only', work_start_time: '08:00', work_end_time: '17:00', grace_minutes: 0, password: '' });
   const [repError, setRepError] = useState('');
   const [repSuccess, setRepSuccess] = useState('');
   const [workZonesList, setWorkZonesList] = useState([]);
@@ -1464,7 +1464,11 @@ ${tx.notes ? `<div class="notes-box"><strong>ملاحظات:</strong>${tx.notes}
           agency_id: (editingRep.agency_id && editingRep.agency_id !== '') ? parseInt(editingRep.agency_id) : null,
           supervisor_id: isRep ? (editingRep.supervisor_id || null) : null,
           assigned_work_zone_id: editingRep.assigned_work_zone_id || null,
-          allow_multi_location: editingRep.allow_multi_location ? true : false
+          allow_multi_location: editingRep.allow_multi_location ? true : false,
+          attendance_mode: editingRep.attendance_mode || 'checkin_only',
+          work_start_time: editingRep.work_start_time || '08:00',
+          work_end_time: editingRep.work_end_time || '17:00',
+          grace_minutes: Number(editingRep.grace_minutes) || 0
         })
       });
       const data = await res.json();
@@ -1879,7 +1883,7 @@ ${tx.notes ? `<div class="notes-box"><strong>ملاحظات:</strong>${tx.notes}
       const data = await res.json();
       if (res.ok) {
         setRepSuccess('تم إضافة المندوب بنجاح!');
-        setNewRep({ code: '', name: '', phone: '', type: 'retail', classification: 'retail_rep', zk_user_id: '', agency_id: '', supervisor_id: '', assigned_work_zone_id: '', allow_multi_location: true, password: '' });
+        setNewRep({ code: '', name: '', phone: '', type: 'retail', classification: 'retail_rep', zk_user_id: '', agency_id: '', supervisor_id: '', assigned_work_zone_id: '', attendance_mode: 'checkin_only', work_start_time: '08:00', work_end_time: '17:00', grace_minutes: 0, password: '' });
         loadReps();
         loadDashboard();
         loadAgencies();
@@ -4960,6 +4964,49 @@ ${tx.notes ? `<div class="notes-box"><strong>ملاحظات:</strong>${tx.notes}
                           <label>رقم الهاتف</label>
                           <input type="text" placeholder="مثال: 010xxxxxxxx" value={newRep.phone} onChange={(e) => setNewRep({ ...newRep, phone: e.target.value })} />
                         </div>
+                        <div style={{ marginBottom: '1.5rem', background: 'rgba(14,165,233,0.06)', padding: '0.85rem 1rem', borderRadius: '12px', border: '1px solid rgba(14,165,233,0.25)' }}>
+                          <div style={{ fontWeight: 'bold', fontSize: '0.9rem', marginBottom: '0.65rem', color: '#38bdf8' }}>⏰ نظام ومواعيد الحضور والانصراف</div>
+                          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: '0.75rem' }}>
+                            <div className="form-group" style={{ margin: 0 }}>
+                              <label style={{ fontSize: '0.8rem' }}>نوع المحاسبة</label>
+                              <select
+                                value={newRep.attendance_mode || 'checkin_only'}
+                                onChange={(e) => setNewRep({ ...newRep, attendance_mode: e.target.value })}
+                              >
+                                <option value="checkin_only">حضور فقط</option>
+                                <option value="checkin_checkout">حضور وانصراف</option>
+                              </select>
+                            </div>
+                            <div className="form-group" style={{ margin: 0 }}>
+                              <label style={{ fontSize: '0.8rem' }}>موعد الحضور</label>
+                              <input
+                                type="time"
+                                value={newRep.work_start_time || '08:00'}
+                                onChange={(e) => setNewRep({ ...newRep, work_start_time: e.target.value })}
+                              />
+                            </div>
+                            {newRep.attendance_mode === 'checkin_checkout' && (
+                              <div className="form-group" style={{ margin: 0 }}>
+                                <label style={{ fontSize: '0.8rem' }}>موعد الانصراف</label>
+                                <input
+                                  type="time"
+                                  value={newRep.work_end_time || '17:00'}
+                                  onChange={(e) => setNewRep({ ...newRep, work_end_time: e.target.value })}
+                                />
+                              </div>
+                            )}
+                            <div className="form-group" style={{ margin: 0 }}>
+                              <label style={{ fontSize: '0.8rem' }}>فترة السماح (دقيقة)</label>
+                              <input
+                                type="number"
+                                min="0"
+                                max="180"
+                                value={newRep.grace_minutes ?? 0}
+                                onChange={(e) => setNewRep({ ...newRep, grace_minutes: e.target.value })}
+                              />
+                            </div>
+                          </div>
+                        </div>
                         <button type="submit" className="btn btn-primary" style={{ width: '100%' }}>حفظ الموظف الجديد</button>
                       </form>
                     </div>
@@ -5124,8 +5171,51 @@ ${tx.notes ? `<div class="notes-box"><strong>ملاحظات:</strong>${tx.notes}
                               checked={Boolean(editingRep.allow_multi_location || editingRep.classification === 'driver' || editingRep.classification === 'retail_rep' || editingRep.classification === 'wholesale_rep')}
                               onChange={(e) => setEditingRep({ ...editingRep, allow_multi_location: e.target.checked })}
                             />
-                            <span>🗺️ إتاحة إثبات الحضور والتوقيع في مواقع فروع متعددة خلال اليوم</span>
+                            <span>🗺️ إثبات الحضور والتوقيع في مواقع فروع متعددة خلال اليوم</span>
                           </label>
+                        </div>
+                        <div style={{ marginTop: '1rem', background: 'rgba(14,165,233,0.06)', padding: '0.85rem 1rem', borderRadius: '12px', border: '1px solid rgba(14,165,233,0.25)' }}>
+                          <div style={{ fontWeight: 'bold', fontSize: '0.9rem', marginBottom: '0.65rem', color: '#38bdf8' }}>⏰ نظام ومواعيد الحضور والانصراف</div>
+                          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))', gap: '0.75rem' }}>
+                            <div className="form-group" style={{ margin: 0 }}>
+                              <label style={{ fontSize: '0.8rem' }}>نوع المحاسبة</label>
+                              <select
+                                value={editingRep.attendance_mode || 'checkin_only'}
+                                onChange={(e) => setEditingRep({ ...editingRep, attendance_mode: e.target.value })}
+                              >
+                                <option value="checkin_only">حضور فقط</option>
+                                <option value="checkin_checkout">حضور وانصراف</option>
+                              </select>
+                            </div>
+                            <div className="form-group" style={{ margin: 0 }}>
+                              <label style={{ fontSize: '0.8rem' }}>موعد الحضور</label>
+                              <input
+                                type="time"
+                                value={editingRep.work_start_time || '08:00'}
+                                onChange={(e) => setEditingRep({ ...editingRep, work_start_time: e.target.value })}
+                              />
+                            </div>
+                            {editingRep.attendance_mode === 'checkin_checkout' && (
+                              <div className="form-group" style={{ margin: 0 }}>
+                                <label style={{ fontSize: '0.8rem' }}>موعد الانصراف</label>
+                                <input
+                                  type="time"
+                                  value={editingRep.work_end_time || '17:00'}
+                                  onChange={(e) => setEditingRep({ ...editingRep, work_end_time: e.target.value })}
+                                />
+                              </div>
+                            )}
+                            <div className="form-group" style={{ margin: 0 }}>
+                              <label style={{ fontSize: '0.8rem' }}>سماح (دقيقة)</label>
+                              <input
+                                type="number"
+                                min="0"
+                                max="180"
+                                value={editingRep.grace_minutes ?? 0}
+                                onChange={(e) => setEditingRep({ ...editingRep, grace_minutes: e.target.value })}
+                              />
+                            </div>
+                          </div>
                         </div>
                       </div>
                       <div className="modal-footer" style={{ marginTop: '1.5rem', display: 'flex', gap: '0.5rem', justifyContent: 'flex-end' }}>

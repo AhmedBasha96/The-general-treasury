@@ -45,8 +45,8 @@ function loadSentKeys() {
 }
 
 function saveSentKeys(sentSet) {
-  // Keep latest 10,000 day-keys so state file remains compact
-  const arr = Array.from(sentSet).slice(-10000);
+  // Keep latest 30,000 punch-keys so check-in and check-out punches are tracked compactly
+  const arr = Array.from(sentSet).slice(-30000);
   fs.writeFileSync(
     STATE_PATH,
     JSON.stringify({ updatedAt: new Date().toISOString(), sentKeys: arr }, null, 2),
@@ -150,12 +150,12 @@ async function syncOnce() {
     const seenInRun = new Set();
 
     for (const log of parsedLogs) {
-      const dateStr = formatLocalDate(log.t);
-      const dayKey = `${log.zkId}|${dateStr}`;
-      if (sentKeys.has(dayKey) || seenInRun.has(dayKey)) continue;
-      seenInRun.add(dayKey);
+      // Key per exact punch timestamp so both check-in and check-out punches upload cleanly
+      const punchKey = `${log.zkId}|${log.t.toISOString()}`;
+      if (sentKeys.has(punchKey) || seenInRun.has(punchKey)) continue;
+      seenInRun.add(punchKey);
       pendingRecords.push({
-        dayKey,
+        punchKey,
         record: {
           zk_user_id: log.zkId,
           check_in: log.t.toISOString(),
@@ -182,7 +182,7 @@ async function syncOnce() {
         records: chunk.map((c) => c.record)
       });
       totalInserted += Number(res.insertedCount || 0);
-      for (const c of chunk) sentKeys.add(c.dayKey);
+      for (const c of chunk) sentKeys.add(c.punchKey);
       saveSentKeys(sentKeys);
     }
 

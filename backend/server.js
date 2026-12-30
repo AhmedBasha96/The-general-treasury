@@ -2405,7 +2405,12 @@ const handleGetReps = async (req, res) => {
 
     const result = await request.query(`
       SELECT 
-        r.id, r.code, r.name, r.phone, r.type, r.classification, r.zk_user_id, r.agency_id, r.supervisor_id, r.assigned_work_zone_id, r.allow_multi_location, r.created_at,
+        r.id, r.code, r.name, r.phone, r.type, r.classification, r.zk_user_id, r.agency_id, r.supervisor_id, r.assigned_work_zone_id, r.allow_multi_location,
+        ISNULL(r.attendance_mode, 'checkin_only') AS attendance_mode,
+        ISNULL(r.work_start_time, '08:00') AS work_start_time,
+        ISNULL(r.work_end_time, '17:00') AS work_end_time,
+        ISNULL(r.grace_minutes, 0) AS grace_minutes,
+        r.created_at,
         a.name AS agency_name, a.code AS agency_code,
         s.name AS supervisor_name, s.code AS supervisor_code,
         wz.name AS assigned_work_zone_name,
@@ -2418,7 +2423,7 @@ const handleGetReps = async (req, res) => {
       LEFT JOIN work_zones wz ON r.assigned_work_zone_id = wz.id
       LEFT JOIN transactions t ON r.id = t.rep_id
       ${agencyFilter}
-      GROUP BY r.id, r.code, r.name, r.phone, r.type, r.classification, r.zk_user_id, r.agency_id, r.supervisor_id, r.assigned_work_zone_id, r.allow_multi_location, r.created_at, a.name, a.code, s.name, s.code, wz.name
+      GROUP BY r.id, r.code, r.name, r.phone, r.type, r.classification, r.zk_user_id, r.agency_id, r.supervisor_id, r.assigned_work_zone_id, r.allow_multi_location, r.attendance_mode, r.work_start_time, r.work_end_time, r.grace_minutes, r.created_at, a.name, a.code, s.name, s.code, wz.name
       ORDER BY r.name
     `);
     res.json(result.recordset);
@@ -2433,7 +2438,7 @@ app.get('/api/representatives', handleGetReps);
 
 // 3. POST /api/reps (Add new representative mapped to agency & work zone)
 app.post('/api/reps', async (req, res) => {
-  const { code, name, phone, type, classification, zk_user_id, agency_id, supervisor_id, assigned_work_zone_id, allow_multi_location, password } = req.body;
+  const { code, name, phone, type, classification, zk_user_id, agency_id, supervisor_id, assigned_work_zone_id, allow_multi_location, password, attendance_mode, work_start_time, work_end_time, grace_minutes } = req.body;
 
   const repClassification = classification || 'retail_rep';
   const isRep = (repClassification === 'retail_rep' || repClassification === 'wholesale_rep');
@@ -2493,6 +2498,16 @@ app.post('/api/reps', async (req, res) => {
     const isMultiLoc = (allow_multi_location || repClassification === 'driver' || repClassification === 'retail_rep' || repClassification === 'wholesale_rep') ? 1 : 0;
     const repAgencyId = (agency_id && agency_id !== '') ? parseInt(agency_id) : null;
     const cleanZkId = zk_user_id ? String(zk_user_id).trim() : null;
+    const attMode = attendance_mode === 'checkin_checkout' ? 'checkin_checkout' : 'checkin_only';
+    const workStart = attendanceRouter.normalizeTimeString(work_start_time || '08:00');
+    const workEnd = attendanceRouter.normalizeTimeString(work_end_time || '17:00');
+    const parsedGrace = grace_minutes !== undefined && grace_minutes !== '' ? parseInt(grace_minutes, 10) : 0;
+    if (!workStart || !workEnd) {
+      return res.status(400).json({ error: 'صيغة موعد الحضور أو الانصراف غير صحيحة (HH:MM)' });
+    }
+    if (isNaN(parsedGrace) || parsedGrace < 0 || parsedGrace > 180) {
+      return res.status(400).json({ error: 'فترة السماح يجب أن تكون رقماً بين 0 و 180 دقيقة' });
+    }
 
     // Insert rep
     const insertRepRes = await pool.request()
@@ -2506,11 +2521,15 @@ app.post('/api/reps', async (req, res) => {
       .input('supervisor_id', sql.Int, isRep ? supervisor_id || null : null)
       .input('assigned_work_zone_id', sql.Int, zoneId)
       .input('allow_multi_location', sql.Bit, isMultiLoc)
+      .input('attendance_mode', sql.VarChar(30), attMode)
+      .input('work_start_time', sql.VarChar(10), workStart)
+      .input('work_end_time', sql.VarChar(10), workEnd)
+      .input('grace_minutes', sql.Int, parsedGrace)
       .input('password', sql.VarChar, hashedPassword)
       .query(`
-        INSERT INTO representatives (code, name, phone, type, classification, zk_user_id, agency_id, supervisor_id, assigned_work_zone_id, allow_multi_location, password)
+        INSERT INTO representatives (code, name, phone, type, classification, zk_user_id, agency_id, supervisor_id, assigned_work_zone_id, allow_multi_location, attendance_mode, work_start_time, work_end_time, grace_minutes, password)
         OUTPUT INSERTED.id
-        VALUES (@code, @name, @phone, @type, @classification, @zk_user_id, @agency_id, @supervisor_id, @assigned_work_zone_id, @allow_multi_location, @password)
+        VALUES (@code, @name, @phone, @type, @classification, @zk_user_id, @agency_id, @supervisor_id, @assigned_work_zone_id, @allow_multi_location, @attendance_mode, @work_start_time, @work_end_time, @grace_minutes, @password)
       `);
 
     const newRepId = insertRepRes.recordset[0]?.id;
@@ -2519,6 +2538,7 @@ app.post('/api/reps', async (req, res) => {
         .input('repId', sql.Int, newRepId)
         .input('zkId', sql.VarChar, cleanZkId)
         .query('UPDATE attendance_logs SET rep_id = @repId WHERE zk_user_id = @zkId AND rep_id IS NULL');
+      await attendanceRouter.recalculateAttendanceForRep(pool, newRepId);
     }
 
     res.status(201).json({ message: 'تم إضافة الموظف/المندوب بنجاح' });
@@ -2534,7 +2554,7 @@ app.put('/api/reps/:id', async (req, res) => {
   if (isNaN(repId)) {
     return res.status(400).json({ error: 'معرف الموظف غير صالح' });
   }
-  const { name, phone, agency_id, supervisor_id, assigned_work_zone_id, allow_multi_location, classification, type, zk_user_id } = req.body;
+  const { name, phone, agency_id, supervisor_id, assigned_work_zone_id, allow_multi_location, classification, type, zk_user_id, attendance_mode, work_start_time, work_end_time, grace_minutes } = req.body;
   if (!name || !String(name).trim()) {
     return res.status(400).json({ error: 'اسم الموظف مطلوب' });
   }
@@ -2549,15 +2569,36 @@ app.put('/api/reps/:id', async (req, res) => {
 
     const currentRepResult = await pool.request()
       .input('repId', sql.Int, repId)
-      .query('SELECT code, classification, zk_user_id FROM representatives WHERE id = @repId');
+      .query('SELECT code, classification, zk_user_id, attendance_mode, work_start_time, work_end_time, grace_minutes FROM representatives WHERE id = @repId');
 
     if (currentRepResult.recordset.length === 0) {
       return res.status(404).json({ error: 'الموظف غير موجود' });
     }
 
+    const existingRep = currentRepResult.recordset[0];
     const cleanZkId = zk_user_id !== undefined
       ? (zk_user_id && String(zk_user_id).trim() !== '' ? String(zk_user_id).trim() : null)
-      : currentRepResult.recordset[0].zk_user_id;
+      : existingRep.zk_user_id;
+
+    const finalAttMode = attendance_mode !== undefined
+      ? (attendance_mode === 'checkin_checkout' ? 'checkin_checkout' : 'checkin_only')
+      : (existingRep.attendance_mode || 'checkin_only');
+    const finalWorkStart = work_start_time !== undefined
+      ? attendanceRouter.normalizeTimeString(work_start_time)
+      : (existingRep.work_start_time || '08:00');
+    const finalWorkEnd = work_end_time !== undefined
+      ? attendanceRouter.normalizeTimeString(work_end_time)
+      : (existingRep.work_end_time || '17:00');
+    const finalGrace = grace_minutes !== undefined
+      ? (grace_minutes !== '' ? parseInt(grace_minutes, 10) : 0)
+      : (existingRep.grace_minutes ?? 0);
+
+    if (!finalWorkStart || !finalWorkEnd) {
+      return res.status(400).json({ error: 'صيغة موعد الحضور أو الانصراف غير صحيحة (HH:MM)' });
+    }
+    if (isNaN(finalGrace) || finalGrace < 0 || finalGrace > 180) {
+      return res.status(400).json({ error: 'فترة السماح يجب أن تكون رقماً بين 0 و 180 دقيقة' });
+    }
 
     await pool.request()
       .input('repId', sql.Int, repId)
@@ -2570,6 +2611,10 @@ app.put('/api/reps/:id', async (req, res) => {
       .input('supervisor_id', sql.Int, supervisor_id || null)
       .input('assigned_work_zone_id', sql.Int, zoneId)
       .input('allow_multi_location', sql.Bit, isMultiLoc)
+      .input('attendance_mode', sql.VarChar(30), finalAttMode)
+      .input('work_start_time', sql.VarChar(10), finalWorkStart)
+      .input('work_end_time', sql.VarChar(10), finalWorkEnd)
+      .input('grace_minutes', sql.Int, finalGrace)
       .query(`
         UPDATE representatives
         SET name = @name,
@@ -2580,7 +2625,11 @@ app.put('/api/reps/:id', async (req, res) => {
             agency_id = @agency_id,
             supervisor_id = @supervisor_id,
             assigned_work_zone_id = @assigned_work_zone_id,
-            allow_multi_location = @allow_multi_location
+            allow_multi_location = @allow_multi_location,
+            attendance_mode = @attendance_mode,
+            work_start_time = @work_start_time,
+            work_end_time = @work_end_time,
+            grace_minutes = @grace_minutes
         WHERE id = @repId
       `);
 
@@ -2590,6 +2639,8 @@ app.put('/api/reps/:id', async (req, res) => {
         .input('zkId', sql.VarChar, cleanZkId)
         .query('UPDATE attendance_logs SET rep_id = @repId WHERE zk_user_id = @zkId AND (rep_id IS NULL OR rep_id <> @repId)');
     }
+
+    await attendanceRouter.recalculateAttendanceForRep(pool, repId);
 
     // If rep code matches a supervisor or is supervisor_staff, update supervisors table too
     if (currentRepResult.recordset.length > 0 && currentRepResult.recordset[0].code) {
@@ -5028,7 +5079,7 @@ app.post('/api/payroll/generate', async (req, res) => {
             .input('endD', sql.VarChar, endDateStr)
             .query(`
               SELECT 
-                ISNULL(SUM(late_minutes), 0) AS total_late,
+                ISNULL(SUM(ISNULL(late_minutes, 0) + ISNULL(early_leave_minutes, 0)), 0) AS total_late,
                 COUNT(CASE WHEN status = 'absent' THEN 1 END) AS total_absent
               FROM attendance_logs
               WHERE (rep_id = @repId OR (zk_user_id = @zkId AND @zkId <> ''))

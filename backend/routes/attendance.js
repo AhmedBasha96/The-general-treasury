@@ -3,11 +3,30 @@ const router = express.Router();
 const net = require('net');
 const { getPool, logAuditLog, sql } = require('../db');
 
-// Official standard work start time (08:00 AM)
-const STANDARD_WORK_START_HOUR = 8;
-const STANDARD_WORK_START_MINUTE = 0;
+// Default work schedule fallbacks
+const DEFAULT_WORK_START = '08:00';
+const DEFAULT_WORK_END = '17:00';
+const MIN_CHECKOUT_DIFF_MS = 5 * 60 * 1000; // Ignore double-taps within 5 minutes of check-in
 
 const APP_TIMEZONE = process.env.APP_TIMEZONE || 'Africa/Cairo';
+
+// Helper to validate and normalize HH:MM time strings
+function normalizeTimeString(timeStr) {
+  if (!timeStr || typeof timeStr !== 'string') return null;
+  const match = timeStr.trim().match(/^(\d{1,2}):(\d{2})$/);
+  if (!match) return null;
+  const h = parseInt(match[1], 10);
+  const m = parseInt(match[2], 10);
+  if (h < 0 || h > 23 || m < 0 || m > 59) return null;
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+}
+
+function parseTimeToMinutes(timeStr, fallbackMinutes) {
+  const normalized = normalizeTimeString(timeStr);
+  if (!normalized) return fallbackMinutes;
+  const [h, m] = normalized.split(':').map(Number);
+  return h * 60 + m;
+}
 
 // Helper to format date in Cairo local time as YYYY-MM-DD
 function formatLocalDate(dateObj) {
@@ -21,28 +40,220 @@ function formatLocalDate(dateObj) {
   return `${map.year}-${map.month}-${map.day}`;
 }
 
-// Helper to determine status and late minutes based on arrival time in Cairo local time
-function calculateAttendanceStatus(checkInDate) {
-  const checkIn = new Date(checkInDate);
+function getCairoMinutesFromMidnight(dateObj) {
   const parts = new Intl.DateTimeFormat('en-GB', {
     timeZone: APP_TIMEZONE,
     hour: '2-digit',
     minute: '2-digit',
     hour12: false
-  }).formatToParts(checkIn);
+  }).formatToParts(new Date(dateObj));
   const map = Object.fromEntries(parts.map(p => [p.type, p.value]));
   const hour = parseInt(map.hour, 10) % 24;
   const minute = parseInt(map.minute, 10);
+  return hour * 60 + minute;
+}
 
-  const arrivalMinutesFromMidnight = hour * 60 + minute;
-  const officialMinutesFromMidnight = STANDARD_WORK_START_HOUR * 60 + STANDARD_WORK_START_MINUTE;
+// Compute status, late_minutes, early_leave_minutes, overtime_minutes using per-employee schedule
+function calculateScheduleMetrics(checkInDate, checkOutDate = null, schedule = null) {
+  const s = schedule || {};
+  const mode = s.attendance_mode === 'checkin_checkout' ? 'checkin_checkout' : 'checkin_only';
+  const startMins = parseTimeToMinutes(s.work_start_time, 8 * 60);
+  const endMins = parseTimeToMinutes(s.work_end_time, 17 * 60);
+  const grace = Math.max(0, parseInt(s.grace_minutes, 10) || 0);
 
-  if (arrivalMinutesFromMidnight <= officialMinutesFromMidnight) {
-    return { status: 'present', lateMinutes: 0 };
-  } else {
-    const late = arrivalMinutesFromMidnight - officialMinutesFromMidnight;
-    return { status: 'late', lateMinutes: late };
+  const arrivalMins = getCairoMinutesFromMidnight(checkInDate);
+  const lateMinutes = arrivalMins > (startMins + grace) ? (arrivalMins - startMins) : 0;
+
+  let earlyLeaveMinutes = 0;
+  let overtimeMinutes = 0;
+
+  if (mode === 'checkin_checkout' && checkOutDate) {
+    const outDate = new Date(checkOutDate);
+    if (!isNaN(outDate.getTime()) && outDate.getTime() >= new Date(checkInDate).getTime()) {
+      const outMins = getCairoMinutesFromMidnight(outDate);
+      if (endMins > startMins) {
+        if (outMins < endMins) {
+          earlyLeaveMinutes = endMins - outMins;
+        } else if (outMins > endMins) {
+          overtimeMinutes = outMins - endMins;
+        }
+      }
+    }
   }
+
+  const status = (lateMinutes > 0 || earlyLeaveMinutes > 0) ? 'late' : 'present';
+  return { status, lateMinutes, earlyLeaveMinutes, overtimeMinutes };
+}
+
+// Insert first daily punch as check_in or update same-day log with check_out (>= 5 mins apart)
+async function upsertAttendancePunch(db, { rep, zkCode, punchDate, deviceName, notes = null }) {
+  const dateStr = formatLocalDate(punchDate);
+  const repId = rep ? rep.id : null;
+
+  const existingRes = await db.request()
+    .input('zkCode', sql.VarChar, zkCode)
+    .input('dateStr', sql.VarChar, dateStr)
+    .query(`
+      SELECT TOP 1 id, rep_id, check_in, check_out, status, late_minutes, early_leave_minutes, overtime_minutes
+      FROM attendance_logs
+      WHERE zk_user_id = @zkCode AND date = @dateStr
+      ORDER BY id ASC
+    `);
+
+  if (existingRes.recordset.length === 0) {
+    const { status, lateMinutes, earlyLeaveMinutes, overtimeMinutes } = calculateScheduleMetrics(punchDate, null, rep);
+    await db.request()
+      .input('rep_id', sql.Int, repId)
+      .input('zk_user_id', sql.VarChar, zkCode)
+      .input('date', sql.VarChar, dateStr)
+      .input('check_in', sql.DateTime, punchDate)
+      .input('check_out', sql.DateTime, null)
+      .input('status', sql.VarChar, status)
+      .input('late_minutes', sql.Int, lateMinutes)
+      .input('early_leave_minutes', sql.Int, earlyLeaveMinutes)
+      .input('overtime_minutes', sql.Int, overtimeMinutes)
+      .input('device_name', sql.NVarChar, deviceName)
+      .input('notes', sql.NVarChar, notes)
+      .query(`
+        INSERT INTO attendance_logs (rep_id, zk_user_id, date, check_in, check_out, status, late_minutes, early_leave_minutes, overtime_minutes, device_name, notes, created_at)
+        VALUES (@rep_id, @zk_user_id, @date, @check_in, @check_out, @status, @late_minutes, @early_leave_minutes, @overtime_minutes, @device_name, @notes, GETDATE());
+      `);
+    return 'inserted';
+  }
+
+  const existing = existingRes.recordset[0];
+  if (existing.status === 'absent' || existing.status === 'excused') {
+    return 'skipped';
+  }
+
+  const existingCheckIn = new Date(existing.check_in);
+  const existingCheckOut = existing.check_out ? new Date(existing.check_out) : null;
+  const punchMs = punchDate.getTime();
+  const inMs = existingCheckIn.getTime();
+  const outMs = existingCheckOut ? existingCheckOut.getTime() : null;
+
+  let newCheckIn = existingCheckIn;
+  let newCheckOut = existingCheckOut;
+  let timesChanged = false;
+
+  if (punchMs < inMs && (inMs - punchMs) >= MIN_CHECKOUT_DIFF_MS) {
+    // Earlier punch arrived out of order
+    newCheckIn = punchDate;
+    if (!existingCheckOut || inMs > outMs) {
+      newCheckOut = existingCheckIn;
+    }
+    timesChanged = true;
+  } else if ((punchMs - inMs) >= MIN_CHECKOUT_DIFF_MS && (!outMs || punchMs > outMs)) {
+    // Later punch updates check_out (latest punch of the day)
+    newCheckOut = punchDate;
+    timesChanged = true;
+  }
+
+  if (!timesChanged) {
+    // Even if duplicate punch, ensure rep_id is backfilled if previously unlinked
+    if (!existing.rep_id && repId) {
+      await db.request()
+        .input('id', sql.Int, existing.id)
+        .input('rep_id', sql.Int, repId)
+        .query('UPDATE attendance_logs SET rep_id = @rep_id WHERE id = @id');
+    }
+    return 'skipped';
+  }
+
+  const { status, lateMinutes, earlyLeaveMinutes, overtimeMinutes } = calculateScheduleMetrics(newCheckIn, newCheckOut, rep);
+  await db.request()
+    .input('id', sql.Int, existing.id)
+    .input('rep_id', sql.Int, repId || existing.rep_id || null)
+    .input('check_in', sql.DateTime, newCheckIn)
+    .input('check_out', sql.DateTime, newCheckOut)
+    .input('status', sql.VarChar, status)
+    .input('late_minutes', sql.Int, lateMinutes)
+    .input('early_leave_minutes', sql.Int, earlyLeaveMinutes)
+    .input('overtime_minutes', sql.Int, overtimeMinutes)
+    .query(`
+      UPDATE attendance_logs
+      SET rep_id = @rep_id,
+          check_in = @check_in,
+          check_out = @check_out,
+          status = @status,
+          late_minutes = @late_minutes,
+          early_leave_minutes = @early_leave_minutes,
+          overtime_minutes = @overtime_minutes
+      WHERE id = @id
+    `);
+  return 'updated';
+}
+
+// Recalculate existing attendance logs when an employee's schedule or ZK link changes
+async function recalculateAttendanceForRep(db, repId) {
+  const repRes = await db.request()
+    .input('repId', sql.Int, repId)
+    .query(`
+      SELECT id, code, zk_user_id, attendance_mode, work_start_time, work_end_time, grace_minutes
+      FROM representatives
+      WHERE id = @repId
+    `);
+  if (repRes.recordset.length === 0) return 0;
+
+  const rep = repRes.recordset[0];
+  const zkId = rep.zk_user_id ? String(rep.zk_user_id).trim() : '';
+
+  const logsRes = await db.request()
+    .input('repId', sql.Int, rep.id)
+    .input('zkId', sql.VarChar(50), zkId)
+    .query(`
+      SELECT id, rep_id, check_in, check_out, status, late_minutes, early_leave_minutes, overtime_minutes
+      FROM attendance_logs
+      WHERE rep_id = @repId OR (@zkId <> '' AND zk_user_id = @zkId)
+    `);
+
+  let updatedCount = 0;
+  for (const log of logsRes.recordset) {
+    if (log.status === 'absent' || log.status === 'excused') {
+      if (!log.rep_id || log.late_minutes !== 0 || log.early_leave_minutes !== 0 || log.overtime_minutes !== 0) {
+        await db.request()
+          .input('id', sql.Int, log.id)
+          .input('rep_id', sql.Int, rep.id)
+          .query(`
+            UPDATE attendance_logs
+            SET rep_id = @rep_id, late_minutes = 0, early_leave_minutes = 0, overtime_minutes = 0
+            WHERE id = @id
+          `);
+        updatedCount++;
+      }
+      continue;
+    }
+
+    const { status, lateMinutes, earlyLeaveMinutes, overtimeMinutes } = calculateScheduleMetrics(log.check_in, log.check_out, rep);
+    const changed = (
+      log.rep_id !== rep.id ||
+      log.status !== status ||
+      (log.late_minutes || 0) !== lateMinutes ||
+      (log.early_leave_minutes || 0) !== earlyLeaveMinutes ||
+      (log.overtime_minutes || 0) !== overtimeMinutes
+    );
+
+    if (changed) {
+      await db.request()
+        .input('id', sql.Int, log.id)
+        .input('rep_id', sql.Int, rep.id)
+        .input('status', sql.VarChar, status)
+        .input('late_minutes', sql.Int, lateMinutes)
+        .input('early_leave_minutes', sql.Int, earlyLeaveMinutes)
+        .input('overtime_minutes', sql.Int, overtimeMinutes)
+        .query(`
+          UPDATE attendance_logs
+          SET rep_id = @rep_id,
+              status = @status,
+              late_minutes = @late_minutes,
+              early_leave_minutes = @early_leave_minutes,
+              overtime_minutes = @overtime_minutes
+          WHERE id = @id
+        `);
+      updatedCount++;
+    }
+  }
+  return updatedCount;
 }
 
 // GET /api/attendance/download-tool - Direct download of ZK Sync agent (.cmd)
@@ -87,12 +298,13 @@ router.get('/', async (req, res) => {
 
     const result = await request.query(`
       SELECT 
-        a.id, a.rep_id, a.zk_user_id, a.date, a.check_in, a.status, a.late_minutes, a.device_name, a.notes, a.created_at,
+        a.id, a.rep_id, a.zk_user_id, a.date, a.check_in, a.check_out, a.status, a.late_minutes, a.early_leave_minutes, a.overtime_minutes, a.device_name, a.notes, a.created_at,
         r.name AS rep_name, r.code AS rep_code, r.type AS rep_type, r.classification AS rep_classification, r.phone AS rep_phone,
+        r.attendance_mode AS rep_attendance_mode, r.work_start_time AS rep_work_start_time, r.work_end_time AS rep_work_end_time, r.grace_minutes AS rep_grace_minutes,
         du.device_user_name
       FROM attendance_logs a
       OUTER APPLY (
-        SELECT TOP 1 name, code, type, classification, phone
+        SELECT TOP 1 name, code, type, classification, phone, attendance_mode, work_start_time, work_end_time, grace_minutes
         FROM representatives
         WHERE id = a.rep_id OR zk_user_id = a.zk_user_id OR code = a.zk_user_id
         ORDER BY CASE WHEN id = a.rep_id THEN 0 WHEN zk_user_id = a.zk_user_id THEN 1 ELSE 2 END, id ASC
@@ -204,8 +416,8 @@ const handleSyncDevice = async (req, res) => {
       .input('last_sync', sql.DateTime, now)
       .query('UPDATE zk_devices SET status = @status, last_sync = @last_sync WHERE id = @id');
 
-    // Fetch representatives list for matching
-    const repsRes = await pool.request().query('SELECT id, code, name, zk_user_id FROM representatives');
+    // Fetch representatives list with schedule settings for matching
+    const repsRes = await pool.request().query('SELECT id, code, name, zk_user_id, attendance_mode, work_start_time, work_end_time, grace_minutes FROM representatives');
     const reps = repsRes.recordset;
 
     let syncedCount = 0;
@@ -218,31 +430,18 @@ const handleSyncDevice = async (req, res) => {
         const checkInTime = rec.check_in ? new Date(rec.check_in) : now;
         if (!zkCode || isNaN(checkInTime.getTime())) continue;
 
-        const dateStr = formatLocalDate(checkInTime);
         const matchedRep = reps.find(r => 
           (r.zk_user_id && String(r.zk_user_id).trim() === zkCode) ||
           (r.code && String(r.code).trim() === zkCode)
         );
 
-        const dupCheck = await pool.request()
-          .input('zkCode', sql.VarChar, zkCode)
-          .input('dateStr', sql.VarChar, dateStr)
-          .query('SELECT id FROM attendance_logs WHERE zk_user_id = @zkCode AND date = @dateStr');
-
-        if (dupCheck.recordset.length === 0) {
-          const { status, lateMinutes } = calculateAttendanceStatus(checkInTime);
-          await pool.request()
-            .input('rep_id', sql.Int, matchedRep ? matchedRep.id : null)
-            .input('zk_user_id', sql.VarChar, zkCode)
-            .input('date', sql.VarChar, dateStr)
-            .input('check_in', sql.DateTime, checkInTime)
-            .input('status', sql.VarChar, status)
-            .input('late_minutes', sql.Int, lateMinutes)
-            .input('device_name', sql.NVarChar, device.name)
-            .query(`
-              INSERT INTO attendance_logs (rep_id, zk_user_id, date, check_in, status, late_minutes, device_name, created_at)
-              VALUES (@rep_id, @zk_user_id, @date, @check_in, @status, @late_minutes, @device_name, GETDATE());
-            `);
+        const outcome = await upsertAttendancePunch(pool, {
+          rep: matchedRep || null,
+          zkCode,
+          punchDate: checkInTime,
+          deviceName: device.name
+        });
+        if (outcome === 'inserted' || outcome === 'updated') {
           syncedCount++;
         }
       }
@@ -273,10 +472,11 @@ router.post('/import-zk', async (req, res) => {
 
   try {
     const pool = getPool();
-    const repsRes = await pool.request().query('SELECT id, code, name, zk_user_id FROM representatives');
+    const repsRes = await pool.request().query('SELECT id, code, name, zk_user_id, attendance_mode, work_start_time, work_end_time, grace_minutes FROM representatives');
     const reps = repsRes.recordset;
 
     let insertedCount = 0;
+    let updatedCount = 0;
 
     for (const rec of records) {
       const zkCode = String(rec.zk_user_id || rec.code || rec.UserPIN || '').trim();
@@ -287,44 +487,27 @@ router.post('/import-zk', async (req, res) => {
       const checkInDate = new Date(timeStr);
       if (isNaN(checkInDate.getTime())) continue;
 
-      const dateStr = formatLocalDate(checkInDate);
-
       // Match rep by explicit zk_user_id first, then fallback to code
       const matchedRep = reps.find(r => r.zk_user_id && String(r.zk_user_id).trim() === zkCode)
         || reps.find(r => r.code && String(r.code).trim() === zkCode);
 
-      const repId = matchedRep ? matchedRep.id : null;
+      const outcome = await upsertAttendancePunch(pool, {
+        rep: matchedRep || null,
+        zkCode,
+        punchDate: checkInDate,
+        deviceName: rec.device_name || 'برنامج ZKTeco'
+      });
 
-      // Check duplicate for this date and code
-      const dupCheck = await pool.request()
-        .input('zkCode', sql.VarChar, zkCode)
-        .input('dateStr', sql.VarChar, dateStr)
-        .query('SELECT id FROM attendance_logs WHERE zk_user_id = @zkCode AND date = @dateStr');
-
-      if (dupCheck.recordset.length === 0) {
-        const { status, lateMinutes } = calculateAttendanceStatus(checkInDate);
-
-        await pool.request()
-          .input('rep_id', sql.Int, repId)
-          .input('zk_user_id', sql.VarChar, zkCode)
-          .input('date', sql.VarChar, dateStr)
-          .input('check_in', sql.DateTime, checkInDate)
-          .input('status', sql.VarChar, status)
-          .input('late_minutes', sql.Int, lateMinutes)
-          .input('device_name', sql.NVarChar, rec.device_name || 'برنامج ZKTeco')
-          .query(`
-            INSERT INTO attendance_logs (rep_id, zk_user_id, date, check_in, status, late_minutes, device_name, created_at)
-            VALUES (@rep_id, @zk_user_id, @date, @check_in, @status, @late_minutes, @device_name, GETDATE());
-          `);
-
-        insertedCount++;
-      }
+      if (outcome === 'inserted') insertedCount++;
+      else if (outcome === 'updated') updatedCount++;
     }
 
     res.json({
       success: true,
-      message: `تم استيراد ومعالجة ${insertedCount} سجل حضور جديد بنجاح من ملف ZKTeco`,
-      insertedCount
+      message: `تم استيراد ومعالجة ${insertedCount} سجل حضور جديد وتحديث ${updatedCount} انصراف من ملف ZKTeco`,
+      insertedCount: insertedCount + updatedCount,
+      newRecordsCount: insertedCount,
+      updatedCount
     });
   } catch (error) {
     console.error('Error importing ZK records:', error);
@@ -342,7 +525,7 @@ const handleAdmsPush = async (req, res) => {
     const rawBody = typeof req.body === 'string' ? req.body : (req.body ? JSON.stringify(req.body) : '');
     if (!rawBody) return res.send('OK');
     const pool = getPool();
-    const repsRes = await pool.request().query('SELECT id, code, name, zk_user_id FROM representatives');
+    const repsRes = await pool.request().query('SELECT id, code, name, zk_user_id, attendance_mode, work_start_time, work_end_time, grace_minutes FROM representatives');
     const reps = repsRes.recordset;
 
     const lines = rawBody.split('\n');
@@ -356,33 +539,17 @@ const handleAdmsPush = async (req, res) => {
         const checkInDate = new Date(dateTimePart);
 
         if (!isNaN(checkInDate.getTime())) {
-          const dateStr = formatLocalDate(checkInDate);
           const matchedRep = reps.find(r => 
             (r.zk_user_id && String(r.zk_user_id).trim() === zkCode) ||
             (r.code && String(r.code).trim() === zkCode)
           );
 
-          const repId = matchedRep ? matchedRep.id : null;
-          const dupCheck = await pool.request()
-            .input('zkCode', sql.VarChar, zkCode)
-            .input('dateStr', sql.VarChar, dateStr)
-            .query('SELECT id FROM attendance_logs WHERE zk_user_id = @zkCode AND date = @dateStr');
-
-          if (dupCheck.recordset.length === 0) {
-            const { status, lateMinutes } = calculateAttendanceStatus(checkInDate);
-            await pool.request()
-              .input('rep_id', sql.Int, repId)
-              .input('zk_user_id', sql.VarChar, zkCode)
-              .input('date', sql.VarChar, dateStr)
-              .input('check_in', sql.DateTime, checkInDate)
-              .input('status', sql.VarChar, status)
-              .input('late_minutes', sql.Int, lateMinutes)
-              .input('device_name', sql.NVarChar, 'بصمة ZKTeco ADMS الأونلاين')
-              .query(`
-                INSERT INTO attendance_logs (rep_id, zk_user_id, date, check_in, status, late_minutes, device_name, created_at)
-                VALUES (@rep_id, @zk_user_id, @date, @check_in, @status, @late_minutes, @device_name, GETDATE());
-              `);
-          }
+          await upsertAttendancePunch(pool, {
+            rep: matchedRep || null,
+            zkCode,
+            punchDate: checkInDate,
+            deviceName: 'بصمة ZKTeco ADMS الأونلاين'
+          });
         }
       }
     }
@@ -396,9 +563,9 @@ const handleAdmsPush = async (req, res) => {
 router.get('/iclock/cdata', handleAdmsHandshake);
 router.post('/iclock/cdata', handleAdmsPush);
 
-// 6. POST /api/attendance/manual - Add/Edit manual attendance check-in
+// 6. POST /api/attendance/manual - Add manual attendance check-in / check-out
 router.post('/manual', async (req, res) => {
-  const { rep_id, zk_user_id, check_in, notes } = req.body;
+  const { rep_id, zk_user_id, check_in, check_out, notes } = req.body;
   if (!check_in) {
     return res.status(400).json({ error: 'وقت الحضور مطلوب' });
   }
@@ -409,35 +576,57 @@ router.post('/manual', async (req, res) => {
     if (isNaN(checkInDate.getTime())) {
       return res.status(400).json({ error: 'صيغة وقت الحضور غير صحيحة' });
     }
-    const dateStr = formatLocalDate(checkInDate);
-    const { status, lateMinutes } = calculateAttendanceStatus(checkInDate);
 
-    let zkCode = zk_user_id || '';
+    let checkOutDate = null;
+    if (check_out) {
+      checkOutDate = new Date(check_out);
+      if (isNaN(checkOutDate.getTime())) {
+        return res.status(400).json({ error: 'صيغة وقت الانصراف غير صحيحة' });
+      }
+      if (checkOutDate.getTime() < checkInDate.getTime()) {
+        return res.status(400).json({ error: 'وقت الانصراف يجب أن يكون بعد وقت الحضور' });
+      }
+    }
+
+    const dateStr = formatLocalDate(checkInDate);
+
+    let zkCode = zk_user_id ? String(zk_user_id).trim() : '';
     const parsedRepId = rep_id ? parseInt(rep_id, 10) : null;
     if (rep_id && isNaN(parsedRepId)) {
       return res.status(400).json({ error: 'معرف الموظف غير صالح' });
     }
     let targetRepId = parsedRepId;
+    let repSchedule = null;
 
-    if (targetRepId && !zkCode) {
-      const repCheck = await pool.request().input('id', sql.Int, targetRepId).query('SELECT code, zk_user_id FROM representatives WHERE id = @id');
+    if (targetRepId) {
+      const repCheck = await pool.request()
+        .input('id', sql.Int, targetRepId)
+        .query('SELECT id, code, zk_user_id, attendance_mode, work_start_time, work_end_time, grace_minutes FROM representatives WHERE id = @id');
       if (repCheck.recordset.length > 0) {
-        zkCode = repCheck.recordset[0].zk_user_id || repCheck.recordset[0].code;
+        repSchedule = repCheck.recordset[0];
+        if (!zkCode) {
+          zkCode = repSchedule.zk_user_id || repSchedule.code;
+        }
       }
     }
+
+    const { status, lateMinutes, earlyLeaveMinutes, overtimeMinutes } = calculateScheduleMetrics(checkInDate, checkOutDate, repSchedule);
 
     await pool.request()
       .input('rep_id', sql.Int, targetRepId)
       .input('zk_user_id', sql.VarChar, String(zkCode || 'MANUAL'))
       .input('date', sql.VarChar, dateStr)
       .input('check_in', sql.DateTime, checkInDate)
+      .input('check_out', sql.DateTime, checkOutDate)
       .input('status', sql.VarChar, status)
       .input('late_minutes', sql.Int, lateMinutes)
+      .input('early_leave_minutes', sql.Int, earlyLeaveMinutes)
+      .input('overtime_minutes', sql.Int, overtimeMinutes)
       .input('device_name', sql.NVarChar, 'تسجيل يدوي (المشرف)')
       .input('notes', sql.NVarChar, notes ? notes.trim() : null)
       .query(`
-        INSERT INTO attendance_logs (rep_id, zk_user_id, date, check_in, status, late_minutes, device_name, notes, created_at)
-        VALUES (@rep_id, @zk_user_id, @date, @check_in, @status, @late_minutes, @device_name, @notes, GETDATE());
+        INSERT INTO attendance_logs (rep_id, zk_user_id, date, check_in, check_out, status, late_minutes, early_leave_minutes, overtime_minutes, device_name, notes, created_at)
+        VALUES (@rep_id, @zk_user_id, @date, @check_in, @check_out, @status, @late_minutes, @early_leave_minutes, @overtime_minutes, @device_name, @notes, GETDATE());
       `);
 
     res.json({ success: true, message: 'تم تسجيل الحضور بنجاح' });
@@ -608,7 +797,7 @@ router.post('/mobile-checkin', async (req, res) => {
     if (targetRepId) {
       const repRes = await pool.request()
         .input('id', sql.Int, targetRepId)
-        .query('SELECT id, code, name, zk_user_id, classification, type, assigned_work_zone_id, allow_multi_location FROM representatives WHERE id = @id');
+        .query('SELECT id, code, name, zk_user_id, classification, type, assigned_work_zone_id, allow_multi_location, attendance_mode, work_start_time, work_end_time, grace_minutes FROM representatives WHERE id = @id');
       if (repRes.recordset.length > 0) {
         matchedRep = repRes.recordset[0];
         zkCode = matchedRep.zk_user_id || matchedRep.code;
@@ -701,7 +890,7 @@ router.post('/mobile-checkin', async (req, res) => {
 
     const checkInDate = new Date();
     const dateStr = formatLocalDate(checkInDate);
-    const { status, lateMinutes } = calculateAttendanceStatus(checkInDate);
+    const { status, lateMinutes } = calculateScheduleMetrics(checkInDate, null, matchedRep);
     const deviceName = `📍 بصمة موقع (${matchedZone.name})`;
     const finalNotes = notes ? notes.trim() : `بصمة موثقة على مسافة ${matchedZone.distance} متر من ${matchedZone.name}`;
 
@@ -905,6 +1094,9 @@ router.post('/link-zk', async (req, res) => {
 
       await transaction.commit();
 
+      // Recalculate existing logs using the linked employee's work schedule
+      await recalculateAttendanceForRep(pool, parsedRepId);
+
       try {
         await logAuditLog(req, 'ربط رقم بصمة بموظف', 'representative', parsedRepId, {
           zk_user_id: zkId,
@@ -926,5 +1118,80 @@ router.post('/link-zk', async (req, res) => {
     res.status(500).json({ error: 'حدث خطأ أثناء ربط رقم البصمة بالموظف' });
   }
 });
+
+// 16. PUT /api/attendance/schedule/:repId - Configure attendance mode & work hours per employee
+router.put('/schedule/:repId', async (req, res) => {
+  const repId = parseInt(req.params.repId, 10);
+  if (isNaN(repId)) {
+    return res.status(400).json({ error: 'معرف الموظف غير صالح' });
+  }
+
+  const { attendance_mode, work_start_time, work_end_time, grace_minutes } = req.body;
+  const mode = attendance_mode === 'checkin_checkout' ? 'checkin_checkout' : 'checkin_only';
+  const normStart = normalizeTimeString(work_start_time || DEFAULT_WORK_START);
+  const normEnd = normalizeTimeString(work_end_time || DEFAULT_WORK_END);
+  const parsedGrace = grace_minutes !== undefined && grace_minutes !== '' ? parseInt(grace_minutes, 10) : 0;
+
+  if (!normStart) {
+    return res.status(400).json({ error: 'صيغة موعد الحضور غير صحيحة (يجب أن تكون HH:MM مثل 09:00)' });
+  }
+  if (!normEnd) {
+    return res.status(400).json({ error: 'صيغة موعد الانصراف غير صحيحة (يجب أن تكون HH:MM مثل 17:00)' });
+  }
+  if (isNaN(parsedGrace) || parsedGrace < 0 || parsedGrace > 180) {
+    return res.status(400).json({ error: 'فترة السماح يجب أن تكون رقماً بين 0 و 180 دقيقة' });
+  }
+
+  try {
+    const pool = getPool();
+    const repRes = await pool.request()
+      .input('repId', sql.Int, repId)
+      .query('SELECT id, name FROM representatives WHERE id = @repId');
+
+    if (repRes.recordset.length === 0) {
+      return res.status(404).json({ error: 'الموظف غير موجود' });
+    }
+
+    await pool.request()
+      .input('repId', sql.Int, repId)
+      .input('mode', sql.VarChar(30), mode)
+      .input('startTime', sql.VarChar(10), normStart)
+      .input('endTime', sql.VarChar(10), normEnd)
+      .input('grace', sql.Int, parsedGrace)
+      .query(`
+        UPDATE representatives
+        SET attendance_mode = @mode,
+            work_start_time = @startTime,
+            work_end_time = @endTime,
+            grace_minutes = @grace
+        WHERE id = @repId
+      `);
+
+    const recalculatedCount = await recalculateAttendanceForRep(pool, repId);
+
+    try {
+      await logAuditLog(req, 'تعديل جدول حضور وانصراف موظف', 'representative', repId, {
+        rep_name: repRes.recordset[0].name,
+        attendance_mode: mode,
+        work_start_time: normStart,
+        work_end_time: normEnd,
+        grace_minutes: parsedGrace,
+        recalculated_logs: recalculatedCount
+      });
+    } catch {}
+
+    res.json({
+      success: true,
+      message: `تم حفظ جدول (${repRes.recordset[0].name}) وإعادة احتساب ${recalculatedCount} سجل حضور بنجاح`,
+      recalculatedCount
+    });
+  } catch (error) {
+    console.error('Error updating employee schedule:', error);
+    res.status(500).json({ error: 'حدث خطأ أثناء حفظ مواعيد الحضور والانصراف' });
+  }
+});
+
+router.recalculateAttendanceForRep = recalculateAttendanceForRep;
+router.normalizeTimeString = normalizeTimeString;
 
 module.exports = router;

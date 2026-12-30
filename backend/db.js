@@ -209,6 +209,28 @@ async function createTables() {
           ALTER TABLE representatives ADD allow_multi_location BIT DEFAULT 0;
         END
       END
+
+      -- Ensure attendance schedule columns exist on representatives (for both new and existing tables)
+      IF NOT EXISTS (SELECT * FROM sys.columns WHERE object_id = OBJECT_ID('representatives') AND name = 'attendance_mode')
+      BEGIN
+        ALTER TABLE representatives ADD attendance_mode VARCHAR(30) DEFAULT 'checkin_only';
+        EXEC('UPDATE representatives SET attendance_mode = ''checkin_only'' WHERE attendance_mode IS NULL');
+      END
+      IF NOT EXISTS (SELECT * FROM sys.columns WHERE object_id = OBJECT_ID('representatives') AND name = 'work_start_time')
+      BEGIN
+        ALTER TABLE representatives ADD work_start_time VARCHAR(10) DEFAULT '08:00';
+        EXEC('UPDATE representatives SET work_start_time = ''08:00'' WHERE work_start_time IS NULL');
+      END
+      IF NOT EXISTS (SELECT * FROM sys.columns WHERE object_id = OBJECT_ID('representatives') AND name = 'work_end_time')
+      BEGIN
+        ALTER TABLE representatives ADD work_end_time VARCHAR(10) DEFAULT '17:00';
+        EXEC('UPDATE representatives SET work_end_time = ''17:00'' WHERE work_end_time IS NULL');
+      END
+      IF NOT EXISTS (SELECT * FROM sys.columns WHERE object_id = OBJECT_ID('representatives') AND name = 'grace_minutes')
+      BEGIN
+        ALTER TABLE representatives ADD grace_minutes INT DEFAULT 0;
+        EXEC('UPDATE representatives SET grace_minutes = 0 WHERE grace_minutes IS NULL');
+      END
     `);
     
     // Create index on code if table was created
@@ -675,6 +697,22 @@ async function createTables() {
            AND NOT EXISTS (SELECT * FROM sys.foreign_keys WHERE name = 'FK_reps_work_zones')
         BEGIN
           ALTER TABLE representatives ADD CONSTRAINT FK_reps_work_zones FOREIGN KEY (assigned_work_zone_id) REFERENCES work_zones(id) ON DELETE SET NULL;
+        END
+
+        -- Add check-out & early leave tracking columns to attendance_logs if missing
+        IF NOT EXISTS (SELECT * FROM sys.columns WHERE object_id = OBJECT_ID('attendance_logs') AND name = 'check_out')
+        BEGIN
+          ALTER TABLE attendance_logs ADD check_out DATETIME NULL;
+        END
+        IF NOT EXISTS (SELECT * FROM sys.columns WHERE object_id = OBJECT_ID('attendance_logs') AND name = 'early_leave_minutes')
+        BEGIN
+          ALTER TABLE attendance_logs ADD early_leave_minutes INT DEFAULT 0;
+          EXEC('UPDATE attendance_logs SET early_leave_minutes = 0 WHERE early_leave_minutes IS NULL');
+        END
+        IF NOT EXISTS (SELECT * FROM sys.columns WHERE object_id = OBJECT_ID('attendance_logs') AND name = 'overtime_minutes')
+        BEGIN
+          ALTER TABLE attendance_logs ADD overtime_minutes INT DEFAULT 0;
+          EXEC('UPDATE attendance_logs SET overtime_minutes = 0 WHERE overtime_minutes IS NULL');
         END
 
         -- Add GPS & Geofence columns to attendance_logs if missing

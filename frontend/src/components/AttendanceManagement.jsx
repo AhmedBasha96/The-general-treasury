@@ -29,8 +29,17 @@ export default function AttendanceManagement() {
   const [showManualModal, setShowManualModal] = useState(false);
   const [manualRepId, setManualRepId] = useState('');
   const [manualCheckIn, setManualCheckIn] = useState(getLocalDateTimeInput);
+  const [manualCheckOut, setManualCheckOut] = useState('');
   const [manualNotes, setManualNotes] = useState('');
   const [manualError, setManualError] = useState('');
+
+  // Employee Attendance Schedule Modal (Check-in only vs Check-in + Check-out)
+  const [showScheduleModal, setShowScheduleModal] = useState(false);
+  const [scheduleSearch, setScheduleSearch] = useState('');
+  const [scheduleFilter, setScheduleFilter] = useState('all'); // 'all' | 'checkin_only' | 'checkin_checkout'
+  const [scheduleDrafts, setScheduleDrafts] = useState({});
+  const [scheduleSavingId, setScheduleSavingId] = useState(null);
+  const [scheduleNotice, setScheduleNotice] = useState(null);
 
   // Geofence Work Zones State
   const [workZones, setWorkZones] = useState([]);
@@ -337,6 +346,7 @@ export default function AttendanceManagement() {
         body: JSON.stringify({
           rep_id: manualRepId || null,
           check_in: manualCheckIn,
+          check_out: manualCheckOut || null,
           notes: manualNotes
         })
       });
@@ -344,6 +354,7 @@ export default function AttendanceManagement() {
       if (res.ok) {
         setShowManualModal(false);
         setManualNotes('');
+        setManualCheckOut('');
         setManualRepId('');
         loadAttendance();
         setSuccessMsg('تم تسجيل الحضور اليدوي بنجاح');
@@ -354,6 +365,60 @@ export default function AttendanceManagement() {
       setManualError('تعذر الاتصال بالخادم');
     } finally {
       setLoading(false);
+    }
+  };
+
+  const getRepScheduleDraft = (rep) => {
+    const draft = scheduleDrafts[rep.id];
+    if (draft) return draft;
+    return {
+      attendance_mode: rep.attendance_mode || 'checkin_only',
+      work_start_time: rep.work_start_time || '08:00',
+      work_end_time: rep.work_end_time || '17:00',
+      grace_minutes: rep.grace_minutes ?? 0
+    };
+  };
+
+  const updateRepScheduleDraft = (rep, patch) => {
+    const current = getRepScheduleDraft(rep);
+    setScheduleDrafts(prev => ({
+      ...prev,
+      [rep.id]: { ...current, ...patch }
+    }));
+  };
+
+  const handleSaveEmployeeSchedule = async (rep) => {
+    const draft = getRepScheduleDraft(rep);
+    setScheduleSavingId(rep.id);
+    setScheduleNotice(null);
+    try {
+      const res = await fetch(`/api/attendance/schedule/${rep.id}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          attendance_mode: draft.attendance_mode,
+          work_start_time: draft.work_start_time,
+          work_end_time: draft.work_end_time,
+          grace_minutes: Number(draft.grace_minutes) || 0
+        })
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setScheduleNotice({ ok: false, text: data.error || 'فشل حفظ الجدول' });
+      } else {
+        setScheduleDrafts(prev => {
+          const next = { ...prev };
+          delete next[rep.id];
+          return next;
+        });
+        setScheduleNotice({ ok: true, text: data.message });
+        await loadReps();
+        await loadAttendance();
+      }
+    } catch (e) {
+      setScheduleNotice({ ok: false, text: 'تعذر الاتصال بالسيرفر' });
+    } finally {
+      setScheduleSavingId(null);
     }
   };
 
@@ -396,7 +461,9 @@ export default function AttendanceManagement() {
               <th>الفئة</th>
               <th>التاريخ</th>
               <th>وقت الحضور</th>
+              <th>وقت الانصراف</th>
               <th>دقائق التأخير</th>
+              <th>انصراف مبكر</th>
               <th>حالة الحضور</th>
               <th>جهاز البصمة</th>
               <th>الملاحظات</th>
@@ -410,8 +477,10 @@ export default function AttendanceManagement() {
                 <td>${a.rep_classification === 'driver' ? 'سائق' : 'مندوب/موظف'}</td>
                 <td>${escapeHtml(a.date)}</td>
                 <td>${escapeHtml(new Date(a.check_in).toLocaleTimeString('ar-EG'))}</td>
+                <td>${a.check_out ? escapeHtml(new Date(a.check_out).toLocaleTimeString('ar-EG')) : (a.rep_attendance_mode === 'checkin_checkout' ? 'لم يبصم انصراف' : 'حضور فقط')}</td>
                 <td>${a.late_minutes || 0} دقيقة</td>
-                <td>${a.status === 'present' ? 'حاضر في الموعد' : 'متأخر'}</td>
+                <td>${a.early_leave_minutes || 0} دقيقة</td>
+                <td>${a.status === 'present' ? 'حاضر في الموعد' : 'متأخر / انصراف مبكر'}</td>
                 <td>${escapeHtml(a.device_name || '—')}</td>
                 <td>${escapeHtml(a.notes || '—')}</td>
               </tr>
@@ -461,24 +530,29 @@ export default function AttendanceManagement() {
                 <th>الفئة</th>
                 <th>التاريخ</th>
                 <th>وقت الحضور</th>
-                <th>التأخير</th>
+                <th>وقت الانصراف</th>
+                <th>التأخير / المبكر</th>
                 <th>الحالة</th>
                 <th>جهاز البصمة</th>
               </tr>
             </thead>
             <tbody>
-              ${filteredLogs.map(a => `
+              ${filteredLogs.map(a => {
+                const totalDelay = (Number(a.late_minutes) || 0) + (Number(a.early_leave_minutes) || 0);
+                return `
                 <tr>
                   <td><strong>${escapeHtml(a.zk_user_id)}</strong></td>
                   <td>${escapeHtml(a.rep_name || '—')}</td>
                   <td>${a.rep_classification === 'driver' ? '🚚 سائق' : '👤 مندوب'}</td>
                   <td>${escapeHtml(a.date)}</td>
                   <td><strong>${escapeHtml(new Date(a.check_in).toLocaleTimeString('ar-EG'))}</strong></td>
-                  <td style="color: ${a.late_minutes > 0 ? '#dc2626' : '#16a34a'};">${a.late_minutes > 0 ? `${a.late_minutes} دقيقة` : 'في الموعد'}</td>
+                  <td>${a.check_out ? escapeHtml(new Date(a.check_out).toLocaleTimeString('ar-EG')) : (a.rep_attendance_mode === 'checkin_checkout' ? 'لم يبصم' : '—')}</td>
+                  <td style="color: ${totalDelay > 0 ? '#dc2626' : '#16a34a'};">${totalDelay > 0 ? `${totalDelay} دقيقة` : 'في الموعد'}</td>
                   <td>${a.status === 'present' ? '🟢 حاضر' : '🟠 متأخر'}</td>
                   <td>${escapeHtml(a.device_name || '—')}</td>
                 </tr>
-              `).join('')}
+              `;
+              }).join('')}
             </tbody>
           </table>
         </body>
@@ -502,7 +576,7 @@ export default function AttendanceManagement() {
 
   const presentCount = attendanceLogs.filter(a => a.status === 'present').length;
   const lateCount = attendanceLogs.filter(a => a.status === 'late').length;
-  const totalLateMins = attendanceLogs.reduce((sum, a) => sum + (Number(a.late_minutes) || 0), 0);
+  const totalLateMins = attendanceLogs.reduce((sum, a) => sum + (Number(a.late_minutes) || 0) + (Number(a.early_leave_minutes) || 0), 0);
 
   const handleClearAll = async () => {
     if (!window.confirm('هل أنت تأكد من مسح السجلات التجريبية وتنظيف جدول الحضور؟')) return;
@@ -586,7 +660,7 @@ export default function AttendanceManagement() {
 
   return (
     <div style={{ padding: '1rem', direction: 'rtl' }}>
-      
+
       {/* Top ZKTeco Clean Direct Header */}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '1rem', marginBottom: '1.5rem', background: 'var(--bg-secondary, #1e293b)', padding: '1.15rem 1.5rem', borderRadius: '20px', border: '1px solid var(--border-color, #334155)' }}>
         <div>
@@ -600,21 +674,21 @@ export default function AttendanceManagement() {
         </div>
 
         <div style={{ display: 'flex', gap: '0.6rem', flexWrap: 'wrap' }}>
-          <button 
+          <button
             onClick={() => setShowGpsCheckinModal(true)}
             style={{ padding: '0.65rem 1.1rem', background: 'linear-gradient(135deg, #10b981, #059669)', color: '#ffffff', border: 'none', borderRadius: '12px', fontSize: '0.88rem', fontWeight: '800', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '0.4rem', boxShadow: '0 4px 14px rgba(16,185,129,0.3)' }}
           >
             📍 بصمة حية بالـ GPS
           </button>
 
-          <button 
+          <button
             onClick={() => setShowZonesModal(true)}
             style={{ padding: '0.65rem 1.1rem', background: 'rgba(56,189,248,0.15)', color: '#38bdf8', border: '1px solid rgba(56,189,248,0.3)', borderRadius: '12px', fontSize: '0.88rem', fontWeight: '800', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '0.4rem' }}
           >
             🗺️ نطاقات العمل (Geofence Zones)
           </button>
 
-          <button 
+          <button
             onClick={() => { loadZkMappings(); loadReps(); setShowMappingModal(true); }}
             style={{ padding: '0.65rem 1.1rem', background: 'linear-gradient(135deg, #f59e0b, #d97706)', color: '#ffffff', border: 'none', borderRadius: '12px', fontSize: '0.88rem', fontWeight: '800', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '0.4rem', boxShadow: '0 4px 14px rgba(245,158,11,0.3)' }}
           >
@@ -624,6 +698,13 @@ export default function AttendanceManagement() {
                 {zkMappings.filter(m => !m.rep_id).length}
               </span>
             )}
+          </button>
+
+          <button
+            onClick={() => { loadReps(); setScheduleNotice(null); setShowScheduleModal(true); }}
+            style={{ padding: '0.65rem 1.1rem', background: 'linear-gradient(135deg, #0ea5e9, #2563eb)', color: '#ffffff', border: 'none', borderRadius: '12px', fontSize: '0.88rem', fontWeight: '800', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '0.4rem', boxShadow: '0 4px 14px rgba(14,165,233,0.3)' }}
+          >
+            ⏰ مواعيد الحضور والانصراف
           </button>
 
           <button 
@@ -638,14 +719,14 @@ export default function AttendanceManagement() {
             <input type="file" accept=".csv,.txt,.dat" onChange={handleFileUpload} style={{ display: 'none' }} />
           </label>
 
-          <button 
+          <button
             onClick={handleClearAll}
             style={{ padding: '0.65rem 1.1rem', background: '#dc2626', color: '#ffffff', border: 'none', borderRadius: '12px', fontSize: '0.88rem', fontWeight: '800', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '0.4rem' }}
           >
             🗑️ مسح السجلات
           </button>
 
-          <button 
+          <button
             onClick={() => setShowManualModal(true)}
             style={{ padding: '0.65rem 1.1rem', background: '#7c3aed', color: '#ffffff', border: 'none', borderRadius: '12px', fontSize: '0.88rem', fontWeight: '800', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '0.4rem', boxShadow: '0 4px 12px rgba(124,58,237,0.25)' }}
           >
@@ -693,18 +774,18 @@ export default function AttendanceManagement() {
           <h3 style={{ margin: '0.4rem 0 0 0', color: '#fb923c', fontSize: '1.75rem', fontWeight: '800' }}>{lateCount}</h3>
         </div>
         <div style={{ background: 'var(--bg-secondary, #1e293b)', padding: '1.25rem', borderRadius: '16px', border: '1px solid var(--border-color, #334155)' }}>
-          <span style={{ color: '#f87171', fontSize: '0.85rem', fontWeight: 'bold' }}>⏱️ مجموع دقائق التأخير</span>
+          <span style={{ color: '#f87171', fontSize: '0.85rem', fontWeight: 'bold' }}>⏱️ مجموع دقائق التأخير والانصراف المبكر</span>
           <h3 style={{ margin: '0.4rem 0 0 0', color: '#f87171', fontSize: '1.4rem', fontWeight: '800' }}>{totalLateMins} دقيقة</h3>
         </div>
       </div>
 
       {/* Main Filter & Attendance Table Panel */}
       <div style={{ background: 'var(--bg-primary, #0f172a)', padding: '1.5rem', borderRadius: '20px', border: '1px solid var(--border-color, #334155)' }}>
-        
+
         {/* Filter Bar */}
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '1rem', marginBottom: '1.25rem' }}>
           <div style={{ display: 'flex', gap: '0.75rem', flex: 1, minWidth: '280px', flexWrap: 'wrap', alignItems: 'center' }}>
-            <input 
+            <input
               type="date"
               className="input-field"
               value={dateFilter}
@@ -712,7 +793,7 @@ export default function AttendanceManagement() {
               style={{ width: '160px' }}
             />
             {dateFilter && (
-              <button 
+              <button
                 onClick={() => setDateFilter('')}
                 style={{ padding: '0.45rem 0.75rem', background: '#334155', color: '#cbd5e1', border: 'none', borderRadius: '10px', fontSize: '0.8rem', cursor: 'pointer', fontWeight: 'bold' }}
               >
@@ -729,7 +810,7 @@ export default function AttendanceManagement() {
               <option value="present">🟢 حاضر في الموعد</option>
               <option value="late">🟠 متأخر</option>
             </select>
-            <input 
+            <input
               type="text"
               className="input-field"
               placeholder="🔍 ابحث بالاسم أو كود البصمة ZK..."
@@ -740,19 +821,19 @@ export default function AttendanceManagement() {
           </div>
 
           <div style={{ display: 'flex', gap: '0.6rem' }}>
-            <button 
+            <button
               onClick={loadAttendance}
               style={{ padding: '0.6rem 1.1rem', background: '#2563eb', color: '#ffffff', border: 'none', borderRadius: '12px', fontSize: '0.88rem', fontWeight: '800', cursor: 'pointer' }}
             >
               🔄 تحديث البصمات
             </button>
-            <button 
+            <button
               onClick={handleExportToExcel}
               style={{ padding: '0.6rem 1.1rem', background: '#16a34a', color: '#ffffff', border: 'none', borderRadius: '12px', fontSize: '0.88rem', fontWeight: '800', cursor: 'pointer' }}
             >
               📊 حفظ Excel
             </button>
-            <button 
+            <button
               onClick={handlePrintReport}
               style={{ padding: '0.6rem 1.1rem', background: '#475569', color: '#ffffff', border: 'none', borderRadius: '12px', fontSize: '0.88rem', fontWeight: '800', cursor: 'pointer' }}
             >
@@ -778,8 +859,8 @@ export default function AttendanceManagement() {
                   <th style={{ padding: '0.85rem', textAlign: 'right' }}>اسم الموظف / السائق</th>
                   <th style={{ padding: '0.85rem', textAlign: 'center' }}>الفئة</th>
                   <th style={{ padding: '0.85rem', textAlign: 'center' }}>موقع البصمة / الفرع</th>
-                  <th style={{ padding: '0.85rem', textAlign: 'center' }}>التاريخ والوقت</th>
-                  <th style={{ padding: '0.85rem', textAlign: 'center' }}>التأخير</th>
+                  <th style={{ padding: '0.85rem', textAlign: 'center' }}>التاريخ / الحضور والانصراف</th>
+                  <th style={{ padding: '0.85rem', textAlign: 'center' }}>التأخير / الانصراف المبكر</th>
                   <th style={{ padding: '0.85rem', textAlign: 'center' }}>حالة الحضور</th>
                   <th style={{ padding: '0.85rem', textAlign: 'center' }}>البيان والملاحظات</th>
                 </tr>
@@ -826,11 +907,49 @@ export default function AttendanceManagement() {
                     <td style={{ padding: '0.8rem', textAlign: 'center', color: '#38bdf8', fontWeight: 'bold' }}>
                       📍 {a.device_name || 'موقع معتمد'}
                     </td>
-                    <td style={{ padding: '0.8rem', textAlign: 'center', fontWeight: '900', color: '#f8fafc', fontSize: '0.9rem' }}>
-                      {a.date} ({new Date(a.check_in).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' })})
+                    <td style={{ padding: '0.8rem', textAlign: 'center', fontWeight: '900', color: '#f8fafc', fontSize: '0.88rem' }}>
+                      <div>{a.date}</div>
+                      <div style={{ fontSize: '0.82rem', color: '#38bdf8', marginTop: '0.2rem' }}>
+                        حضور: {new Date(a.check_in).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' })}
+                      </div>
+                      {a.check_out ? (
+                        <div style={{ fontSize: '0.82rem', color: '#4ade80', marginTop: '0.15rem' }}>
+                          انصراف: {new Date(a.check_out).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' })}
+                        </div>
+                      ) : a.rep_attendance_mode === 'checkin_checkout' ? (
+                        <div style={{ fontSize: '0.75rem', color: '#fbbf24', marginTop: '0.15rem' }}>
+                          ⚠️ لم يسجل انصراف بعد
+                        </div>
+                      ) : null}
                     </td>
-                    <td style={{ padding: '0.8rem', textAlign: 'center', fontWeight: 'bold', color: a.late_minutes > 0 ? '#f87171' : '#4ade80' }}>
-                      {a.late_minutes > 0 ? `${a.late_minutes} دقيقة` : 'في الموعد'}
+                    <td style={{ padding: '0.8rem', textAlign: 'center', fontWeight: 'bold' }}>
+                      {(() => {
+                        const late = Number(a.late_minutes) || 0;
+                        const early = Number(a.early_leave_minutes) || 0;
+                        const overtime = Number(a.overtime_minutes) || 0;
+                        const total = late + early;
+                        return (
+                          <div style={{ color: total > 0 ? '#f87171' : '#4ade80' }}>
+                            {total > 0 ? `${total} دقيقة` : 'في الموعد'}
+                            {late > 0 && early > 0 && (
+                              <div style={{ fontSize: '0.72rem', color: '#cbd5e1', fontWeight: 'normal', marginTop: '0.15rem' }}>
+                                (تأخير {late} + مبكر {early})
+                              </div>
+                            )}
+                            {late > 0 && early === 0 && a.rep_attendance_mode === 'checkin_checkout' && (
+                              <div style={{ fontSize: '0.72rem', color: '#cbd5e1', fontWeight: 'normal' }}>(تأخير حضور)</div>
+                            )}
+                            {early > 0 && late === 0 && (
+                              <div style={{ fontSize: '0.72rem', color: '#fbbf24', fontWeight: 'normal' }}>(انصراف مبكر)</div>
+                            )}
+                            {overtime > 0 && (
+                              <div style={{ fontSize: '0.72rem', color: '#38bdf8', fontWeight: 'normal', marginTop: '0.15rem' }}>
+                                +{overtime} د إضافي
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })()}
                     </td>
                     <td style={{ padding: '0.8rem', textAlign: 'center' }}>
                       <span style={{
@@ -870,7 +989,7 @@ export default function AttendanceManagement() {
                 ⚠️ {manualError}
               </div>
             )}
-            
+
             <form onSubmit={handleManualSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
               <div>
                 <label style={{ display: 'block', marginBottom: '0.4rem', fontWeight: 'bold', fontSize: '0.85rem', color: '#cbd5e1' }}>تحديد الموظف / السائق:</label>
@@ -887,6 +1006,11 @@ export default function AttendanceManagement() {
               <div>
                 <label style={{ display: 'block', marginBottom: '0.4rem', fontWeight: 'bold', fontSize: '0.85rem', color: '#cbd5e1' }}>تاريخ ووقت الحضور:</label>
                 <input type="datetime-local" className="input-field" style={{ width: '100%', background: '#0f172a', color: '#f8fafc', padding: '0.65rem' }} value={manualCheckIn} onChange={(e) => setManualCheckIn(e.target.value)} required />
+              </div>
+
+              <div>
+                <label style={{ display: 'block', marginBottom: '0.4rem', fontWeight: 'bold', fontSize: '0.85rem', color: '#cbd5e1' }}>تاريخ ووقت الانصراف (اختياري):</label>
+                <input type="datetime-local" className="input-field" style={{ width: '100%', background: '#0f172a', color: '#f8fafc', padding: '0.65rem' }} value={manualCheckOut} onChange={(e) => setManualCheckOut(e.target.value)} />
               </div>
 
               <div>
@@ -944,7 +1068,7 @@ export default function AttendanceManagement() {
               </select>
             </div>
 
-            <button 
+            <button
               onClick={handleExecuteGpsCheckin}
               disabled={gpsLoading}
               style={{ width: '100%', padding: '0.85rem', background: 'linear-gradient(135deg, #10b981, #059669)', color: '#ffffff', border: 'none', borderRadius: '14px', fontSize: '1rem', fontWeight: '900', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.5rem', boxShadow: '0 4px 16px rgba(16,185,129,0.35)' }}
@@ -1016,7 +1140,7 @@ export default function AttendanceManagement() {
             {/* Add New Work Zone Form */}
             <form onSubmit={handleAddWorkZone} style={{ background: 'rgba(15,23,42,0.6)', border: '1px solid #334155', borderRadius: '16px', padding: '1.15rem' }}>
               <h4 style={{ margin: '0 0 0.85rem 0', color: '#f8fafc', fontWeight: 'bold', fontSize: '0.95rem' }}>➕ إضافة موقع / فرع عمل مسموح بالبصمة منه (Zone):</h4>
-              
+
               {/* Presets Bar */}
               <div style={{ marginBottom: '1rem', background: 'rgba(56,189,248,0.08)', border: '1px solid rgba(56,189,248,0.2)', borderRadius: '12px', padding: '0.75rem' }}>
                 <span style={{ fontSize: '0.8rem', fontWeight: 'bold', color: '#38bdf8', display: 'block', marginBottom: '0.5rem' }}>
@@ -1289,6 +1413,178 @@ export default function AttendanceManagement() {
                           </td>
                         </tr>
                       ))}
+                    </tbody>
+                  </table>
+                );
+              })()}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: Employee Attendance Schedules (Check-in only vs Check-in + Check-out) */}
+      {showScheduleModal && (
+        <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(15,23,42,0.85)', backdropFilter: 'blur(8px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1120, padding: '1rem' }}>
+          <div style={{ background: 'linear-gradient(145deg, #1e293b 0%, #0f172a 100%)', borderRadius: '24px', maxWidth: '960px', width: '100%', maxHeight: '90vh', display: 'flex', flexDirection: 'column', padding: '1.75rem', border: '1px solid rgba(255,255,255,0.12)', boxShadow: '0 25px 50px -12px rgba(0,0,0,0.65)', direction: 'rtl', color: '#f8fafc' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.9rem', borderBottom: '1px solid #334155', paddingBottom: '0.75rem' }}>
+              <div>
+                <h3 style={{ margin: 0, fontWeight: '800' }}>⏰ تحديد مواعيد الحضور والانصراف لكل موظف</h3>
+                <span style={{ fontSize: '0.82rem', color: '#94a3b8' }}>
+                  حدد من يُحسب له الحضور فقط ومن يُحسب له الحضور والانصراف، مع موعد العمل الرسمي وفترة السماح. حفظ أي موظف يعيد حساب سجلاته تلقائياً.
+                </span>
+              </div>
+              <button onClick={() => setShowScheduleModal(false)} style={{ background: 'none', border: 'none', fontSize: '1.5rem', color: '#94a3b8', cursor: 'pointer' }}>✕</button>
+            </div>
+
+            {scheduleNotice && (
+              <div style={{ background: scheduleNotice.ok ? 'rgba(16,185,129,0.15)' : 'rgba(239,68,68,0.15)', border: `1px solid ${scheduleNotice.ok ? '#10b981' : '#ef4444'}`, color: scheduleNotice.ok ? '#86efac' : '#fca5a5', padding: '0.65rem 0.9rem', borderRadius: '10px', fontSize: '0.85rem', fontWeight: 'bold', marginBottom: '0.85rem' }}>
+                {scheduleNotice.ok ? '✅' : '⚠️'} {scheduleNotice.text}
+              </div>
+            )}
+
+            <div style={{ display: 'flex', gap: '0.6rem', flexWrap: 'wrap', alignItems: 'center', marginBottom: '1rem' }}>
+              <button
+                type="button"
+                onClick={() => setScheduleFilter('all')}
+                style={{ padding: '0.45rem 0.9rem', borderRadius: '10px', border: 'none', fontWeight: 'bold', cursor: 'pointer', background: scheduleFilter === 'all' ? '#2563eb' : '#334155', color: '#fff' }}
+              >
+                الكل ({representatives.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setScheduleFilter('checkin_only')}
+                style={{ padding: '0.45rem 0.9rem', borderRadius: '10px', border: 'none', fontWeight: 'bold', cursor: 'pointer', background: scheduleFilter === 'checkin_only' ? '#0284c7' : '#334155', color: '#fff' }}
+              >
+                حضور فقط ({representatives.filter(r => (r.attendance_mode || 'checkin_only') === 'checkin_only').length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setScheduleFilter('checkin_checkout')}
+                style={{ padding: '0.45rem 0.9rem', borderRadius: '10px', border: 'none', fontWeight: 'bold', cursor: 'pointer', background: scheduleFilter === 'checkin_checkout' ? '#059669' : '#334155', color: '#fff' }}
+              >
+                حضور وانصراف ({representatives.filter(r => r.attendance_mode === 'checkin_checkout').length})
+              </button>
+              <input
+                type="text"
+                className="input-field"
+                placeholder="🔍 ابحث باسم الموظف أو الكود..."
+                value={scheduleSearch}
+                onChange={(e) => setScheduleSearch(e.target.value)}
+                style={{ flex: 1, minWidth: '180px', background: '#0f172a', color: '#f8fafc', padding: '0.45rem 0.75rem' }}
+              />
+            </div>
+
+            <div style={{ overflowY: 'auto', flex: 1, border: '1px solid #334155', borderRadius: '14px' }}>
+              {(() => {
+                const q = scheduleSearch.trim().toLowerCase();
+                const list = representatives.filter(r => {
+                  const mode = r.attendance_mode || 'checkin_only';
+                  if (scheduleFilter !== 'all' && mode !== scheduleFilter) return false;
+                  if (!q) return true;
+                  return (
+                    (r.name && r.name.toLowerCase().includes(q)) ||
+                    (r.code && String(r.code).toLowerCase().includes(q)) ||
+                    (r.zk_user_id && String(r.zk_user_id).toLowerCase().includes(q))
+                  );
+                });
+
+                if (list.length === 0) {
+                  return <div style={{ padding: '2rem', textAlign: 'center', color: '#94a3b8' }}>لا يوجد موظفون مطابقون للبحث.</div>;
+                }
+
+                return (
+                  <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.86rem' }}>
+                    <thead>
+                      <tr style={{ background: '#1e293b', color: '#cbd5e1', borderBottom: '1px solid #334155', position: 'sticky', top: 0 }}>
+                        <th style={{ padding: '0.75rem', textAlign: 'right' }}>الموظف</th>
+                        <th style={{ padding: '0.75rem', textAlign: 'center' }}>نظام المحاسبة</th>
+                        <th style={{ padding: '0.75rem', textAlign: 'center' }}>موعد الحضور</th>
+                        <th style={{ padding: '0.75rem', textAlign: 'center' }}>موعد الانصراف</th>
+                        <th style={{ padding: '0.75rem', textAlign: 'center' }}>سماح (دقيقة)</th>
+                        <th style={{ padding: '0.75rem', textAlign: 'center' }}>حفظ</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {list.map(r => {
+                        const draft = getRepScheduleDraft(r);
+                        const isCheckout = draft.attendance_mode === 'checkin_checkout';
+                        const isDirty = Boolean(scheduleDrafts[r.id]);
+                        return (
+                          <tr key={r.id} style={{ borderBottom: '1px solid #334155', background: isDirty ? 'rgba(56,189,248,0.06)' : 'transparent' }}>
+                            <td style={{ padding: '0.65rem', textAlign: 'right' }}>
+                              <div style={{ fontWeight: '800', color: '#f8fafc' }}>{r.name}</div>
+                              <div style={{ fontSize: '0.75rem', color: '#94a3b8' }}>
+                                كود: {r.code}{r.zk_user_id ? ` | بصمة: ${r.zk_user_id}` : ''}
+                              </div>
+                            </td>
+                            <td style={{ padding: '0.65rem', textAlign: 'center' }}>
+                              <select
+                                className="input-field"
+                                value={draft.attendance_mode}
+                                onChange={(e) => updateRepScheduleDraft(r, { attendance_mode: e.target.value })}
+                                style={{ background: '#0f172a', color: '#f8fafc', padding: '0.4rem 0.55rem', minWidth: '140px' }}
+                              >
+                                <option value="checkin_only">حضور فقط</option>
+                                <option value="checkin_checkout">حضور وانصراف</option>
+                              </select>
+                            </td>
+                            <td style={{ padding: '0.65rem', textAlign: 'center' }}>
+                              <input
+                                type="time"
+                                className="input-field"
+                                value={draft.work_start_time}
+                                onChange={(e) => updateRepScheduleDraft(r, { work_start_time: e.target.value })}
+                                style={{ background: '#0f172a', color: '#f8fafc', padding: '0.35rem 0.5rem' }}
+                              />
+                            </td>
+                            <td style={{ padding: '0.65rem', textAlign: 'center' }}>
+                              <input
+                                type="time"
+                                className="input-field"
+                                disabled={!isCheckout}
+                                value={draft.work_end_time}
+                                onChange={(e) => updateRepScheduleDraft(r, { work_end_time: e.target.value })}
+                                style={{
+                                  background: isCheckout ? '#0f172a' : '#1e293b',
+                                  color: isCheckout ? '#f8fafc' : '#64748b',
+                                  padding: '0.35rem 0.5rem',
+                                  opacity: isCheckout ? 1 : 0.6
+                                }}
+                              />
+                            </td>
+                            <td style={{ padding: '0.65rem', textAlign: 'center' }}>
+                              <input
+                                type="number"
+                                min="0"
+                                max="180"
+                                className="input-field"
+                                value={draft.grace_minutes}
+                                onChange={(e) => updateRepScheduleDraft(r, { grace_minutes: e.target.value })}
+                                style={{ background: '#0f172a', color: '#f8fafc', padding: '0.35rem 0.5rem', width: '75px', textAlign: 'center' }}
+                              />
+                            </td>
+                            <td style={{ padding: '0.65rem', textAlign: 'center' }}>
+                              <button
+                                type="button"
+                                disabled={scheduleSavingId === r.id}
+                                onClick={() => handleSaveEmployeeSchedule(r)}
+                                style={{
+                                  padding: '0.4rem 0.85rem',
+                                  borderRadius: '8px',
+                                  border: 'none',
+                                  fontWeight: '800',
+                                  cursor: 'pointer',
+                                  background: isDirty ? '#10b981' : '#334155',
+                                  color: '#ffffff',
+                                  fontSize: '0.8rem'
+                                }}
+                              >
+                                {scheduleSavingId === r.id ? '⏳' : '💾 حفظ'}
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      })}
                     </tbody>
                   </table>
                 );
