@@ -5020,7 +5020,7 @@ ${tx.notes ? `<div class="notes-box"><strong>ملاحظات:</strong>${tx.notes}
                           <label>📍 موقع / فرع العمل المخصص للموظف</label>
                           <select
                             value={newRep.assigned_work_zone_id || ''}
-                            onChange={(e) => setNewRep({ ...newRep, assigned_work_zone_id: e.target.value })}
+                            onChange={(e) => setNewRep({ ...newRep, assigned_work_zone_id: e.target.value, allow_multi_location: e.target.value ? false : newRep.allow_multi_location })}
                           >
                             <option value="">كل المواقع / غير محدد موقع ثابت...</option>
                             {workZonesList.map(wz => (
@@ -5032,10 +5032,10 @@ ${tx.notes ? `<div class="notes-box"><strong>ملاحظات:</strong>${tx.notes}
                           <label style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', cursor: 'pointer', margin: 0, fontWeight: 'bold', fontSize: '0.9rem' }}>
                             <input
                               type="checkbox"
-                              checked={Boolean(newRep.allow_multi_location || newRep.classification === 'driver' || newRep.classification === 'retail_rep' || newRep.classification === 'wholesale_rep')}
+                              checked={Boolean(newRep.allow_multi_location)}
                               onChange={(e) => setNewRep({ ...newRep, allow_multi_location: e.target.checked })}
                             />
-                            <span>🗺️ إتاحة إثبات الحضور والبصمة في كافة المواقع والمتعددة خلال اليوم (للمندوبين والسائقين)</span>
+                            <span>🗺️ السماح بالبصمة في جميع الفروع (اتركه غير محدد لتقييد الموظف بموقع GPS المخصص فقط)</span>
                           </label>
                         </div>
                         <div className="form-group" style={{ marginBottom: '1.5rem' }}>
@@ -5234,7 +5234,7 @@ ${tx.notes ? `<div class="notes-box"><strong>ملاحظات:</strong>${tx.notes}
                           <label>📍 موقع / فرع العمل المخصص</label>
                           <select
                             value={editingRep.assigned_work_zone_id || ''}
-                            onChange={(e) => setEditingRep({ ...editingRep, assigned_work_zone_id: e.target.value })}
+                            onChange={(e) => setEditingRep({ ...editingRep, assigned_work_zone_id: e.target.value, allow_multi_location: e.target.value ? false : editingRep.allow_multi_location })}
                           >
                             <option value="">كل المواقع / غير محدد موقع ثابت...</option>
                             {workZonesList.map(wz => (
@@ -5246,10 +5246,10 @@ ${tx.notes ? `<div class="notes-box"><strong>ملاحظات:</strong>${tx.notes}
                           <label style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', cursor: 'pointer', margin: 0, fontWeight: 'bold', fontSize: '0.9rem' }}>
                             <input
                               type="checkbox"
-                              checked={Boolean(editingRep.allow_multi_location || editingRep.classification === 'driver' || editingRep.classification === 'retail_rep' || editingRep.classification === 'wholesale_rep')}
+                              checked={Boolean(editingRep.allow_multi_location)}
                               onChange={(e) => setEditingRep({ ...editingRep, allow_multi_location: e.target.checked })}
                             />
-                            <span>🗺️ إثبات الحضور والتوقيع في مواقع فروع متعددة خلال اليوم</span>
+                            <span>🗺️ السماح بالبصمة في جميع الفروع (اتركه غير محدد لتقييد الموظف بموقع GPS المخصص فقط)</span>
                           </label>
                         </div>
                         <div style={{ marginTop: '1rem', background: 'rgba(14,165,233,0.06)', padding: '0.85rem 1rem', borderRadius: '12px', border: '1px solid rgba(14,165,233,0.25)' }}>

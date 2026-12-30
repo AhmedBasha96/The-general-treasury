@@ -2497,7 +2497,9 @@ app.post('/api/reps', async (req, res) => {
     }
 
     const zoneId = assigned_work_zone_id ? parseInt(assigned_work_zone_id) : null;
-    const isMultiLoc = (allow_multi_location || repClassification === 'driver' || repClassification === 'retail_rep' || repClassification === 'wholesale_rep') ? 1 : 0;
+    const isMultiLoc = (allow_multi_location !== undefined)
+      ? (allow_multi_location ? 1 : 0)
+      : (!zoneId && (repClassification === 'driver' || repClassification === 'retail_rep' || repClassification === 'wholesale_rep') ? 1 : 0);
     const repAgencyId = (agency_id && agency_id !== '') ? parseInt(agency_id) : null;
     const cleanZkId = zk_user_id ? String(zk_user_id).trim() : null;
     const attMode = attendance_mode === 'checkin_checkout' ? 'checkin_checkout' : 'checkin_only';
@@ -2565,19 +2567,18 @@ app.put('/api/reps/:id', async (req, res) => {
     const pool = getPool();
     const zoneId = assigned_work_zone_id ? parseInt(assigned_work_zone_id) : null;
     const repCls = classification || 'retail_rep';
-    const isMultiLoc = (allow_multi_location !== undefined)
-      ? (allow_multi_location ? 1 : 0)
-      : (repCls === 'driver' || repCls === 'retail_rep' || repCls === 'wholesale_rep' ? 1 : 0);
-
     const currentRepResult = await pool.request()
       .input('repId', sql.Int, repId)
-      .query('SELECT code, classification, zk_user_id, attendance_mode, work_start_time, work_end_time, grace_minutes FROM representatives WHERE id = @repId');
+      .query('SELECT code, classification, zk_user_id, allow_multi_location, attendance_mode, work_start_time, work_end_time, grace_minutes FROM representatives WHERE id = @repId');
 
     if (currentRepResult.recordset.length === 0) {
       return res.status(404).json({ error: 'الموظف غير موجود' });
     }
 
     const existingRep = currentRepResult.recordset[0];
+    const isMultiLoc = (allow_multi_location !== undefined)
+      ? (allow_multi_location ? 1 : 0)
+      : (existingRep.allow_multi_location ? 1 : 0);
     const cleanZkId = zk_user_id !== undefined
       ? (zk_user_id && String(zk_user_id).trim() !== '' ? String(zk_user_id).trim() : null)
       : existingRep.zk_user_id;

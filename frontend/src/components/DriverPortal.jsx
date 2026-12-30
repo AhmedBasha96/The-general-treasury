@@ -242,45 +242,39 @@ export default function DriverPortal({ user, onLogout }) {
     }
   };
 
-  // Mobile GPS Attendance Checkin for Drivers & Reps
-  const handleGPSCheckin = async (customZoneId = null, customNote = null) => {
-    const targetZoneId = customZoneId !== null ? customZoneId : selectedZoneId;
-    const targetNote = customNote !== null ? customNote : checkinNote;
-
-    setGpsCheckinStatus('⏳ جاري تسجيل بصمة الموقع والتوقيع الجغرافي...');
+  // Strict Mobile GPS Attendance Checkin for Drivers & Reps
+  const handleGPSCheckin = async () => {
+    setGpsCheckinStatus('⏳ جاري التحقق من موقعك الجغرافي (GPS)...');
     setCheckingInGps(true);
 
-    const targetZoneObj = portalWorkZones.find(z => String(z.id) === String(targetZoneId))
-      || (portalWorkZones.length > 0 ? portalWorkZones[0] : null);
-
-    const fallbackLat = targetZoneObj ? targetZoneObj.latitude : 30.0444;
-    const fallbackLng = targetZoneObj ? targetZoneObj.longitude : 31.2357;
-
-    if (navigator.geolocation) {
-      navigator.geolocation.getCurrentPosition(
-        async (pos) => {
-          executeCheckinApi(pos.coords.latitude, pos.coords.longitude, targetZoneId || undefined, targetNote, true);
-        },
-        async (err) => {
-          if (!window.isSecureContext) {
-            console.warn('Geolocation blocked on HTTP origin, using controlled fallback:', err);
-            return executeCheckinApi(fallbackLat, fallbackLng, targetZoneId || undefined, targetNote || 'توقيع موقع ميداني', false);
-          }
-          setCheckingInGps(false);
-          const msg = err.code === 1
-            ? '⚠️ تم رفض إذن الوصول للموقع (GPS). اسمح للمتصفح بتحديد موقعك من الإعدادات ثم أعد المحاولة.'
-            : '⚠️ تعذر تحديد موقعك عبر GPS حالياً. تأكد من تفعيل الموقع في الموبايل.';
-          setGpsCheckinStatus(msg);
-          alert(msg);
-        },
-        { enableHighAccuracy: true, timeout: 12000, maximumAge: 15000 }
-      );
-    } else if (!window.isSecureContext) {
-      executeCheckinApi(fallbackLat, fallbackLng, targetZoneId || undefined, targetNote || 'توقيع موقع ميداني', false);
-    } else {
+    if (!window.isSecureContext) {
       setCheckingInGps(false);
-      setGpsCheckinStatus('⚠️ المتصفح لا يدعم قراءة GPS.');
+      const msg = '❌ المتصفح يمنع قراءة موقعك (GPS) لأن الرابط HTTP وليس HTTPS. يلزم فتح الموقع عبر HTTPS للتحقق الفعلي.';
+      setGpsCheckinStatus(msg);
+      return alert(msg);
     }
+
+    if (!navigator.geolocation) {
+      setCheckingInGps(false);
+      const msg = '❌ المتصفح لا يدعم قراءة GPS.';
+      setGpsCheckinStatus(msg);
+      return alert(msg);
+    }
+
+    navigator.geolocation.getCurrentPosition(
+      async (pos) => {
+        executeCheckinApi(pos.coords.latitude, pos.coords.longitude, undefined, undefined, true);
+      },
+      async (err) => {
+        setCheckingInGps(false);
+        const msg = err.code === 1
+          ? '❌ تم رفض إذن الوصول للموقع (GPS). اسمح للمتصفح بتحديد موقعك من الإعدادات ثم أعد المحاولة.'
+          : '❌ تعذر تحديد موقعك عبر GPS حالياً. تأكد من تفعيل الموقع في الموبايل.';
+        setGpsCheckinStatus(msg);
+        alert(msg);
+      },
+      { enableHighAccuracy: true, timeout: 12000, maximumAge: 0 }
+    );
   };
 
   // Oil/Maintenance Form state
@@ -550,12 +544,12 @@ export default function DriverPortal({ user, onLogout }) {
         </div>
         <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
           <button 
-            onClick={() => handleGPSCheckin(null, null)} 
+            onClick={handleGPSCheckin} 
             className="btn btn-primary" 
             disabled={checkingInGps}
             style={{ padding: '0.55rem 1.15rem', fontSize: '0.9rem', background: 'linear-gradient(135deg, #10b981, #059669)', border: 'none', borderRadius: '12px', fontWeight: 'bold', boxShadow: '0 4px 12px rgba(16,185,129,0.3)', cursor: 'pointer' }}
           >
-            {checkingInGps ? '⏳ جاري تحديد موقعك...' : '📍 اثبات حضور سريعة بالـ GPS'}
+            {checkingInGps ? '⏳ جاري تحديد موقعك...' : '📍 إثبات الحضور بالـ GPS'}
           </button>
           <button onClick={onLogout} className="btn btn-secondary" style={{ padding: '0.55rem 1rem', fontSize: '0.85rem', borderRadius: '12px' }}>
             🔒 خروج
@@ -563,101 +557,43 @@ export default function DriverPortal({ user, onLogout }) {
         </div>
       </div>
 
-      {/* MULTI-LOCATION GPS SIGNATURE & TIMELINE CARD */}
+      {/* GPS CHECKIN CARD (1-Click Strict Validation) */}
       <div style={{ background: '#ffffff', borderRadius: '24px', border: '2px solid #10b981', padding: '1.5rem', boxShadow: '0 10px 30px rgba(16, 185, 129, 0.08)', marginBottom: '1.5rem' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem', marginBottom: '1rem' }}>
           <div>
             <h3 style={{ margin: 0, color: '#0f172a', fontWeight: '900', fontSize: '1.25rem' }}>
-              📍 إثبات بصمة وتوقيع الموقع (Multi-Location Signatures)
+              📍 إثبات الحضور بالموقع (GPS)
             </h3>
             <span style={{ fontSize: '0.85rem', color: '#64748b' }}>
-              تتيح لك إثبات الحضور والتوقيع الجغرافي في عدة مواقع وفروع على مدار اليوم
+              اضغط إثبات الحضور فقط — يتحقق النظام تلقائياً من تواجدك في النطاق المحدد لك
             </span>
           </div>
           <span style={{ background: '#dcfce7', color: '#15803d', padding: '0.3rem 0.8rem', borderRadius: '12px', fontWeight: 'bold', fontSize: '0.85rem' }}>
-            حركات اليوم: {dailyCheckins.length} توقيع موقع
+            حركات اليوم: {dailyCheckins.length}
           </span>
         </div>
 
-        {/* Quick Check-in Inputs */}
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr auto', gap: '0.75rem', alignItems: 'end', background: '#f8fafc', padding: '1rem', borderRadius: '16px', border: '1px solid #cbd5e1' }}>
-          <div>
-            <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 'bold', color: '#475569', marginBottom: '0.35rem' }}>
-              اسم الفرع / الموقع المراد البصمة فيه:
-            </label>
-            <select
-              value={selectedZoneId}
-              onChange={(e) => setSelectedZoneId(e.target.value)}
-              style={{ width: '100%', padding: '0.6rem 0.8rem', borderRadius: '10px', border: '1px solid #cbd5e1', fontSize: '0.9rem', background: '#ffffff' }}
-            >
-              <option value="">🎯 اكتشاف الموقع تلقائياً من الـ GPS...</option>
-              {portalWorkZones.map(z => (
-                <option key={z.id} value={z.id}>📍 {z.name} ({z.radius_meters}m)</option>
-              ))}
-            </select>
-          </div>
-
-          <div>
-            <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 'bold', color: '#475569', marginBottom: '0.35rem' }}>
-              بيان / سبب التواجد الميداني:
-            </label>
-            <input
-              type="text"
-              placeholder="مثلاً: حضور بداية اليوم / زيارة فرع المعادي / تسليم عمال..."
-              value={checkinNote}
-              onChange={(e) => setCheckinNote(e.target.value)}
-              style={{ width: '100%', padding: '0.6rem 0.8rem', borderRadius: '10px', border: '1px solid #cbd5e1', fontSize: '0.9rem', background: '#ffffff' }}
-            />
-          </div>
-
-          <button
-            onClick={() => handleGPSCheckin(selectedZoneId, checkinNote)}
-            disabled={checkingInGps}
-            style={{
-              padding: '0.65rem 1.25rem',
-              background: 'linear-gradient(135deg, #10b981 0%, #059669 100%)',
-              color: '#ffffff',
-              border: 'none',
-              borderRadius: '12px',
-              fontWeight: 900,
-              cursor: 'pointer',
-              boxShadow: '0 4px 12px rgba(16,185,129,0.3)',
-              fontSize: '0.9rem',
-              whiteSpace: 'nowrap'
-            }}
-          >
-            {checkingInGps ? '⏳ جاري البصمة...' : '📍 تسجيل توقيع الموقع الآن'}
-          </button>
-        </div>
-
-        {portalWorkZones.length > 0 && (
-          <div style={{ marginTop: '0.85rem', display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
-            <span style={{ fontSize: '0.8rem', fontWeight: 'bold', color: '#475569' }}>بصمة موقع سريعة بالموبايل:</span>
-            {portalWorkZones.map(z => (
-              <button
-                key={z.id}
-                type="button"
-                onClick={() => handleGPSCheckin(z.id, checkinNote || `بصمة موثقة بـ ${z.name}`)}
-                disabled={checkingInGps}
-                style={{
-                  padding: '0.4rem 0.85rem',
-                  background: '#ecfdf5',
-                  color: '#047857',
-                  border: '1px solid #a7f3d0',
-                  borderRadius: '10px',
-                  fontSize: '0.82rem',
-                  fontWeight: 'bold',
-                  cursor: 'pointer'
-                }}
-              >
-                📍 {z.name}
-              </button>
-            ))}
-          </div>
-        )}
+        <button
+          onClick={handleGPSCheckin}
+          disabled={checkingInGps}
+          style={{
+            width: '100%',
+            padding: '0.85rem 1.25rem',
+            background: 'linear-gradient(135deg, #10b981 0%, #059669 100%)',
+            color: '#ffffff',
+            border: 'none',
+            borderRadius: '14px',
+            fontWeight: 900,
+            cursor: 'pointer',
+            boxShadow: '0 4px 12px rgba(16,185,129,0.3)',
+            fontSize: '1rem'
+          }}
+        >
+          {checkingInGps ? '⏳ جاري التحقق من موقعك الجغرافي...' : '📍 إثبات الحضور الآن'}
+        </button>
 
         {gpsCheckinStatus && (
-          <div style={{ marginTop: '0.75rem', fontSize: '0.85rem', fontWeight: 'bold', color: gpsCheckinStatus.startsWith('🟢') ? '#16a34a' : '#dc2626', textAlign: 'center', background: gpsCheckinStatus.startsWith('🟢') ? '#f0fdf4' : '#fef2f2', padding: '0.5rem', borderRadius: '10px' }}>
+          <div style={{ marginTop: '0.75rem', fontSize: '0.85rem', fontWeight: 'bold', color: gpsCheckinStatus.startsWith('🟢') ? '#16a34a' : '#dc2626', textAlign: 'center', background: gpsCheckinStatus.startsWith('🟢') ? '#f0fdf4' : '#fef2f2', padding: '0.6rem', borderRadius: '10px' }}>
             {gpsCheckinStatus}
           </div>
         )}

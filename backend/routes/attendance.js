@@ -879,6 +879,54 @@ router.get('/my-daily-checkins/:rep_id', async (req, res) => {
   }
 });
 
+// 11.1 GET /api/attendance/my-gps-status/:rep_id - Assigned GPS zone & schedule for employee portal
+router.get('/my-gps-status/:rep_id', async (req, res) => {
+  const parsedRepId = parseInt(req.params.rep_id, 10);
+  if (isNaN(parsedRepId)) {
+    return res.status(400).json({ error: 'معرف الموظف غير صالح' });
+  }
+  try {
+    const pool = getPool();
+    const repRes = await pool.request()
+      .input('repId', sql.Int, parsedRepId)
+      .query(`
+        SELECT
+          r.id, r.name, r.code, r.classification, r.assigned_work_zone_id, r.allow_multi_location,
+          ISNULL(r.attendance_mode, 'checkin_only') AS attendance_mode,
+          ISNULL(r.work_start_time, '08:00') AS work_start_time,
+          ISNULL(r.work_end_time, '17:00') AS work_end_time,
+          wz.id AS zone_id, wz.name AS zone_name, wz.latitude AS zone_lat, wz.longitude AS zone_lng,
+          wz.radius_meters AS zone_radius, wz.address_description AS zone_address
+        FROM representatives r
+        LEFT JOIN work_zones wz ON r.assigned_work_zone_id = wz.id AND wz.is_active = 1
+        WHERE r.id = @repId
+      `);
+    if (repRes.recordset.length === 0) {
+      return res.status(404).json({ error: 'الموظف غير موجود' });
+    }
+    const r = repRes.recordset[0];
+    res.json({
+      id: r.id,
+      name: r.name,
+      attendance_mode: r.attendance_mode,
+      work_start_time: r.work_start_time,
+      work_end_time: r.work_end_time,
+      allow_multi_location: Boolean(r.allow_multi_location),
+      assigned_zone: r.zone_id ? {
+        id: r.zone_id,
+        name: r.zone_name,
+        latitude: r.zone_lat,
+        longitude: r.zone_lng,
+        radius_meters: r.zone_radius,
+        address_description: r.zone_address
+      } : null
+    });
+  } catch (error) {
+    console.error('Error fetching GPS status:', error);
+    res.status(500).json({ error: 'فشل جلب بيانات نطاق GPS الخاص بالموظف' });
+  }
+});
+
 // 12. POST /api/attendance/mobile-checkin - Geofenced Live Mobile Attendance Check-In / Check-Out
 router.post('/mobile-checkin', async (req, res) => {
   const { rep_id, latitude, longitude, work_zone_id, notes, action_type, gps_verified } = req.body;
@@ -915,16 +963,8 @@ router.post('/mobile-checkin', async (req, res) => {
       }
     }
 
-    // Determine if employee is allowed multi-location check-in
-    // Drivers, retail_reps, wholesale_reps or reps with allow_multi_location flag are treated as multi-location field agents
-    const isMultiLocationAgent = Boolean(
-      matchedRep && (
-        matchedRep.allow_multi_location ||
-        matchedRep.classification === 'driver' ||
-        matchedRep.classification === 'retail_rep' ||
-        matchedRep.classification === 'wholesale_rep'
-      )
-    );
+    // Respect explicit assigned_work_zone_id unless allow_multi_location is explicitly enabled
+    const isMultiLocationAgent = Boolean(matchedRep && matchedRep.allow_multi_location);
 
     // Fetch allowed work zones
     let zonesQuery = 'SELECT * FROM work_zones WHERE is_active = 1';
