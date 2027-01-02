@@ -5052,6 +5052,8 @@ app.post('/api/payroll/generate', async (req, res) => {
 
   const startDateStr = `${y}-${String(m).padStart(2, '0')}-01`;
   const nextMonthY = m === 12 ? y + 1 : y;
+  const nextMonthM = m === 12 ? 1 : m + 1;
+  const endDateStr = `${nextMonthY}-${String(nextMonthM).padStart(2, '0')}-01`;
 
   try {
     const pool = getPool();
