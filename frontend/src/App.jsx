@@ -316,6 +316,295 @@ export default function App() {
     URL.revokeObjectURL(url);
   };
 
+  const escapeBankHtml = (val) => String(val ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+
+  const downloadExcelHtml = (bodyHtml, sheetTitle, filename) => {
+    const excelContent = `
+      <html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel" xmlns="http://www.w3.org/TR/REC-html40">
+      <head>
+        <meta charset="utf-8" />
+        <!--[if gte mso 9]>
+        <xml>
+          <x:ExcelWorkbook>
+            <x:ExcelWorksheets>
+              <x:ExcelWorksheet>
+                <x:Name>${escapeBankHtml(sheetTitle)}</x:Name>
+                <x:WorksheetOptions><x:DisplayRightToLeft/></x:WorksheetOptions>
+              </x:ExcelWorksheet>
+            </x:ExcelWorksheets>
+          </x:ExcelWorkbook>
+        </xml>
+        <![endif]-->
+        <style>
+          body { font-family: Arial, sans-serif; direction: rtl; }
+          table { border-collapse: collapse; width: 100%; }
+          th { background-color: #0f172a; color: #ffffff; font-weight: bold; border: 1px solid #cbd5e1; padding: 8px; text-align: center; }
+          td { border: 1px solid #cbd5e1; padding: 8px; text-align: center; }
+        </style>
+      </head>
+      <body dir="rtl">${bodyHtml}</body>
+      </html>
+    `;
+    const blob = new Blob(['\uFEFF' + excelContent], { type: 'application/vnd.ms-excel;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  };
+
+  const openPrintPdfWindow = (title, bodyHtml) => {
+    const printWin = window.open('', '_blank', 'width=1050,height=780,scrollbars=yes');
+    if (!printWin) {
+      alert('يرجى السماح بفتح النوافذ المنبثقة في المتصفح لحفظ أو طباعة التقرير بصيغة PDF');
+      return;
+    }
+    printWin.document.write(`
+      <html dir="rtl">
+        <head>
+          <meta charset="utf-8" />
+          <title>${escapeBankHtml(title)}</title>
+          <style>
+            @page { size: A4 landscape; margin: 12mm; }
+            body { font-family: system-ui, -apple-system, Arial, sans-serif; direction: rtl; color: #0f172a; padding: 12px; }
+            h2 { text-align: center; margin: 0 0 6px 0; color: #0f172a; }
+            .sub { text-align: center; color: #475569; font-size: 13px; margin: 0 0 14px 0; }
+            .cards { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 14px; }
+            .card { flex: 1; min-width: 150px; border: 1px solid #cbd5e1; border-radius: 8px; padding: 8px 12px; background: #f8fafc; text-align: center; }
+            .card-label { font-size: 11px; color: #475569; margin-bottom: 4px; }
+            .card-val { font-size: 15px; font-weight: bold; }
+            table { width: 100%; border-collapse: collapse; font-size: 12px; }
+            th, td { border: 1px solid #cbd5e1; padding: 6px 8px; text-align: center; }
+            th { background-color: #0f172a; color: #ffffff; }
+            tr:nth-child(even) { background-color: #f8fafc; }
+            .footer { margin-top: 14px; text-align: center; font-size: 11px; color: #64748b; }
+          </style>
+        </head>
+        <body>
+          ${bodyHtml}
+          <div class="footer">تم الاستخراج بتاريخ: ${escapeBankHtml(new Date().toLocaleString('ar-EG'))} — نظام إدارة الخزينة Cash Safe</div>
+        </body>
+      </html>
+    `);
+    printWin.document.close();
+    printWin.focus();
+    setTimeout(() => printWin.print(), 450);
+  };
+
+  const getFilteredBankLedgerTxs = (ledger = selectedBankLedger) => {
+    if (!ledger || !Array.isArray(ledger.transactions)) return [];
+    return ledger.transactions.filter((tx) => {
+      if (bankLedgerFilters.type && tx.type !== bankLedgerFilters.type) return false;
+      if (bankLedgerFilters.startDate) {
+        const txDateStr = new Date(tx.date).toISOString().split('T')[0];
+        if (txDateStr < bankLedgerFilters.startDate) return false;
+      }
+      if (bankLedgerFilters.endDate) {
+        const txDateStr = new Date(tx.date).toISOString().split('T')[0];
+        if (txDateStr > bankLedgerFilters.endDate) return false;
+      }
+      if (bankLedgerFilters.search) {
+        const q = bankLedgerFilters.search.trim().toLowerCase();
+        const idMatch = `tx-${String(tx.id).padStart(6, '0')}`.toLowerCase().includes(q) || String(tx.id).includes(q);
+        const companyMatch = (tx.company_name && tx.company_name.toLowerCase().includes(q)) || (tx.company_code && tx.company_code.toLowerCase().includes(q));
+        const repMatch = (tx.rep_name && tx.rep_name.toLowerCase().includes(q)) || (tx.rep_code && tx.rep_code.toLowerCase().includes(q));
+        const bankMatch = (tx.bank_name && tx.bank_name.toLowerCase().includes(q)) || (tx.to_bank_name && tx.to_bank_name.toLowerCase().includes(q));
+        const notesMatch = tx.notes && tx.notes.toLowerCase().includes(q);
+        if (!idMatch && !companyMatch && !repMatch && !bankMatch && !notesMatch) return false;
+      }
+      return true;
+    });
+  };
+
+  const describeBankLedgerTx = (tx, currentBankId) => {
+    let isOutflow = false;
+    let impactLabel = '';
+    let typeLabel = '';
+    let partyText = '';
+
+    if (tx.type === 'company_transfer') {
+      isOutflow = true;
+      impactLabel = 'خصم (تحويل شركة)';
+      typeLabel = 'تحويل لشركة';
+      partyText = `${tx.company_name || 'شركة'}${tx.company_code ? ` (${tx.company_code})` : ''}`;
+    } else if (tx.type === 'bank_transfer') {
+      typeLabel = 'تحويل بنكي';
+      if (Number(tx.bank_id) === currentBankId) {
+        isOutflow = true;
+        impactLabel = 'خصم (تحويل لبنك آخر)';
+        partyText = `إلى: ${tx.to_bank_name || 'بنك مستلم'} (${tx.to_bank_code || ''})`;
+      } else {
+        isOutflow = false;
+        impactLabel = 'إضافة (تحويل من بنك)';
+        partyText = `من: ${tx.bank_name || 'بنك مصدر'} (${tx.bank_code || ''})`;
+      }
+    } else if (tx.type === 'withdrawal') {
+      isOutflow = tx.payment_method === 'bank_transfer';
+      impactLabel = isOutflow ? 'خصم (مصروف بنكي)' : 'إضافة (من الخزينة النقدية)';
+      const subMap = {
+        car: 'سيارة',
+        car_gas: 'سيارة (جاز)',
+        car_oil: 'سيارة (زيت)',
+        salary: 'راتب',
+        commission: 'عمولة',
+        loan: 'سلفة',
+        direct_rent: 'إيجار',
+        direct_operational: 'تشغيل',
+        direct_other: 'عامة أخرى'
+      };
+      typeLabel = subMap[tx.withdrawal_sub_type] || 'مصروفات سحب';
+      partyText = tx.rep_name ? `${tx.rep_name} (${tx.rep_code})` : 'خزينة مباشرة / البنك';
+    } else if (tx.type === 'deposit') {
+      if (tx.payment_method === 'bank_transfer') {
+        isOutflow = false;
+        impactLabel = (tx.rep_id || tx.rep_name) ? 'إضافة (توريد مندوب)' : 'إضافة (إيداع بنكي)';
+      } else {
+        isOutflow = true;
+        impactLabel = 'خصم (تحويل نقدية للخزينة)';
+      }
+      typeLabel = 'توريد إيداع';
+      partyText = tx.rep_name ? `${tx.rep_name} (${tx.rep_code})` : 'خزينة مباشرة';
+    }
+
+    const displayAmt = Number((!isOutflow && tx.type === 'deposit' && tx.net_amount !== null && tx.net_amount !== undefined) ? tx.net_amount : tx.amount);
+    return { isOutflow, impactLabel, typeLabel, partyText, displayAmt };
+  };
+
+  const handleExportBanksList = (format) => {
+    if (!banks || banks.length === 0) return alert('لا توجد حسابات بنكية لتصديرها');
+    const totals = banks.reduce((acc, b) => ({
+      init: acc.init + Number(b.initial_balance || 0),
+      dep: acc.dep + Number(b.total_deposits || 0),
+      wit: acc.wit + Number(b.total_withdrawals || 0),
+      bal: acc.bal + Number(b.balance || 0)
+    }), { init: 0, dep: 0, wit: 0, bal: 0 });
+
+    const rowsHtml = banks.map((b) => `
+      <tr>
+        <td><strong>${escapeBankHtml(b.code)}</strong></td>
+        <td style="text-align:right">${escapeBankHtml(b.name)}</td>
+        <td>${escapeBankHtml(b.account_number || '—')}</td>
+        <td>${Number(b.initial_balance || 0).toLocaleString('en-US', { minimumFractionDigits: 2 })} ج.م</td>
+        <td style="color:#16a34a;font-weight:bold">${Number(b.total_deposits || 0).toLocaleString('en-US', { minimumFractionDigits: 2 })} ج.م</td>
+        <td style="color:#dc2626;font-weight:bold">${Number(b.total_withdrawals || 0).toLocaleString('en-US', { minimumFractionDigits: 2 })} ج.م</td>
+        <td style="font-weight:bold;color:${Number(b.balance || 0) >= 0 ? '#16a34a' : '#dc2626'}">${Number(b.balance || 0).toLocaleString('en-US', { minimumFractionDigits: 2 })} ج.م</td>
+      </tr>
+    `).join('');
+
+    const html = `
+      <h2>🏦 دليل الحسابات البنكية والأرصدة الحالية</h2>
+      <p class="sub">عدد الحسابات البنكية: ${banks.length}</p>
+      <table>
+        <thead>
+          <tr>
+            <th>كود البنك</th>
+            <th>اسم البنك</th>
+            <th>رقم الحساب</th>
+            <th>الرصيد الافتتاحي</th>
+            <th>إجمالي الإيداعات</th>
+            <th>إجمالي السحوبات</th>
+            <th>الرصيد الحالي</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${rowsHtml}
+          <tr style="background:#e2e8f0;font-weight:bold">
+            <td colspan="3">الإجمالي العام</td>
+            <td>${totals.init.toLocaleString('en-US', { minimumFractionDigits: 2 })} ج.م</td>
+            <td style="color:#16a34a">${totals.dep.toLocaleString('en-US', { minimumFractionDigits: 2 })} ج.م</td>
+            <td style="color:#dc2626">${totals.wit.toLocaleString('en-US', { minimumFractionDigits: 2 })} ج.م</td>
+            <td style="color:${totals.bal >= 0 ? '#16a34a' : '#dc2626'}">${totals.bal.toLocaleString('en-US', { minimumFractionDigits: 2 })} ج.م</td>
+          </tr>
+        </tbody>
+      </table>
+    `;
+
+    const todayStr = new Date().toISOString().slice(0, 10);
+    if (format === 'excel') {
+      downloadExcelHtml(html, 'دليل البنوك', `دليل_الحسابات_البنكية_${todayStr}.xls`);
+    } else {
+      openPrintPdfWindow('دليل الحسابات البنكية', html);
+    }
+  };
+
+  const handleExportBankLedger = (format) => {
+    if (!selectedBankLedger) return;
+    const bank = selectedBankLedger.bank;
+    const sum = selectedBankLedger.summary;
+    const currentBankId = Number(bank.id);
+    const txs = getFilteredBankLedgerTxs(selectedBankLedger);
+
+    const periodText = (bankLedgerFilters.startDate || bankLedgerFilters.endDate)
+      ? `الفترة: ${bankLedgerFilters.startDate || 'البداية'} إلى ${bankLedgerFilters.endDate || 'الآن'}`
+      : 'كافة الحركات المسجلة';
+
+    const rowsHtml = txs.length === 0
+      ? `<tr><td colspan="7">لا توجد معاملات مطابقة لفلاتر البحث</td></tr>`
+      : txs.map((tx) => {
+        const d = describeBankLedgerTx(tx, currentBankId);
+        const statusLabel = tx.status === 'pending' ? 'قيد المراجعة' : tx.status === 'approved' ? 'معتمد' : 'مكتمل';
+        return `
+          <tr>
+            <td>TX-${String(tx.id).padStart(6, '0')}</td>
+            <td>${escapeBankHtml(new Date(tx.date).toLocaleString('ar-EG'))}</td>
+            <td>${escapeBankHtml(d.typeLabel)}</td>
+            <td style="text-align:right">${escapeBankHtml(d.partyText)}</td>
+            <td>${escapeBankHtml(d.impactLabel)}</td>
+            <td style="font-weight:bold;color:${d.isOutflow ? '#dc2626' : '#16a34a'}">${d.isOutflow ? '-' : '+'}${d.displayAmt.toLocaleString('en-US', { minimumFractionDigits: 2 })} ج.م</td>
+            <td style="text-align:right">${escapeBankHtml(tx.notes || '—')}</td>
+            <td>${escapeBankHtml(tx.creator_name || '—')} (${statusLabel})</td>
+          </tr>
+        `;
+      }).join('');
+
+    const html = `
+      <h2>🏦 كشف حساب بنك: ${escapeBankHtml(bank.name)}</h2>
+      <p class="sub">
+        كود البنك: <strong>${escapeBankHtml(bank.code)}</strong> |
+        رقم الحساب: <strong>${escapeBankHtml(bank.account_number || '—')}</strong>
+        ${bank.branch ? ` | الفرع: <strong>${escapeBankHtml(bank.branch)}</strong>` : ''}
+        <br/>${escapeBankHtml(periodText)} (عدد الحركات: ${txs.length})
+      </p>
+      <div class="cards">
+        <div class="card"><div class="card-label">الرصيد الافتتاحي</div><div class="card-val">${Number(bank.initial_balance || 0).toLocaleString('en-US', { minimumFractionDigits: 2 })} ج.م</div></div>
+        <div class="card"><div class="card-label">إجمالي الإيداعات</div><div class="card-val" style="color:#16a34a">+${Number(sum.totalDeposits || 0).toLocaleString('en-US', { minimumFractionDigits: 2 })} ج.م</div></div>
+        <div class="card"><div class="card-label">إجمالي المسحوبات</div><div class="card-val" style="color:#dc2626">-${Number(sum.totalWithdrawals || 0).toLocaleString('en-US', { minimumFractionDigits: 2 })} ج.م</div></div>
+        <div class="card"><div class="card-label">الرصيد البنكي الحالي</div><div class="card-val" style="color:#16a34a">${Number(sum.balance || 0).toLocaleString('en-US', { minimumFractionDigits: 2 })} ج.م</div></div>
+      </div>
+      <table>
+        <thead>
+          <tr>
+            <th>رقم الإيصال</th>
+            <th>التاريخ والوقت</th>
+            <th>نوع العملية</th>
+            <th>الجهة المعنية</th>
+            <th>أثر الرصيد</th>
+            <th>المبلغ</th>
+            <th>ملاحظات</th>
+            <th>المحاسب والحالة</th>
+          </tr>
+        </thead>
+        <tbody>${rowsHtml}</tbody>
+      </table>
+    `;
+
+    const safeName = String(bank.name || 'بنك').replace(/[\\/:*?"<>|]/g, '_');
+    const todayStr = new Date().toISOString().slice(0, 10);
+    if (format === 'excel') {
+      downloadExcelHtml(html, `كشف_${safeName}`.slice(0, 31), `كشف_حساب_${safeName}_${todayStr}.xls`);
+    } else {
+      openPrintPdfWindow(`كشف حساب ${bank.name}`, html);
+    }
+  };
+
   const loadRepLedger = async (
     period = repFilterRef.current.period,
     month = repFilterRef.current.month,
@@ -8120,8 +8409,26 @@ ${tx.notes ? `<div class="notes-box"><strong>ملاحظات:</strong>${tx.notes}
               <div className={currentUser.role === 'manager' ? "grid-2col" : ""} style={{ display: currentUser.role !== 'manager' ? 'block' : undefined }}>
                 {/* Banks list */}
                 <div className="panel">
-                  <div className="panel-header">
-                    <h2 className="panel-title">🏦 دليل الحسابات البنكية</h2>
+                  <div className="panel-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem' }}>
+                    <h2 className="panel-title" style={{ margin: 0 }}>🏦 دليل الحسابات البنكية</h2>
+                    {!selectedBankLedger && banks.length > 0 && (
+                      <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+                        <button
+                          type="button"
+                          onClick={() => handleExportBanksList('excel')}
+                          style={{ padding: '0.45rem 0.9rem', background: '#16a34a', color: '#fff', border: 'none', borderRadius: '10px', fontSize: '0.82rem', fontWeight: 'bold', cursor: 'pointer' }}
+                        >
+                          📊 حفظ Excel
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleExportBanksList('pdf')}
+                          style={{ padding: '0.45rem 0.9rem', background: '#2563eb', color: '#fff', border: 'none', borderRadius: '10px', fontSize: '0.82rem', fontWeight: 'bold', cursor: 'pointer' }}
+                        >
+                          📄 حفظ PDF / طباعة
+                        </button>
+                      </div>
+                    )}
                   </div>
 
                   {selectedBankLedger ? (
@@ -8151,13 +8458,29 @@ ${tx.notes ? `<div class="notes-box"><strong>ملاحظات:</strong>${tx.notes}
                             {selectedBankLedger.bank.branch && <span> | <strong>الفرع:</strong> {selectedBankLedger.bank.branch}</span>}
                           </p>
                         </div>
-                        <button
-                          className="btn btn-secondary"
-                          style={{ padding: '0.5rem 1rem', fontSize: '0.85rem', fontWeight: 'bold' }}
-                          onClick={() => { setSelectedBankLedger(null); localStorage.removeItem('selectedBankLedgerId'); }}
-                        >
-                          ⬅️ العودة للقائمة العامة للبنوك
-                        </button>
+                        <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', alignItems: 'center' }}>
+                          <button
+                            type="button"
+                            onClick={() => handleExportBankLedger('excel')}
+                            style={{ padding: '0.5rem 0.9rem', background: '#16a34a', color: '#fff', border: 'none', borderRadius: '10px', fontSize: '0.82rem', fontWeight: 'bold', cursor: 'pointer' }}
+                          >
+                            📊 حفظ Excel
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleExportBankLedger('pdf')}
+                            style={{ padding: '0.5rem 0.9rem', background: '#2563eb', color: '#fff', border: 'none', borderRadius: '10px', fontSize: '0.82rem', fontWeight: 'bold', cursor: 'pointer' }}
+                          >
+                            📄 حفظ PDF / طباعة
+                          </button>
+                          <button
+                            className="btn btn-secondary"
+                            style={{ padding: '0.5rem 1rem', fontSize: '0.85rem', fontWeight: 'bold' }}
+                            onClick={() => { setSelectedBankLedger(null); localStorage.removeItem('selectedBankLedgerId'); }}
+                          >
+                            ⬅️ العودة للقائمة العامة للبنوك
+                          </button>
+                        </div>
                       </div>
 
                       {/* Summary Metrics Cards */}
@@ -8251,39 +8574,7 @@ ${tx.notes ? `<div class="notes-box"><strong>ملاحظات:</strong>${tx.notes}
                       {/* Filtered Transactions List */}
                       {(() => {
                         const currentBankId = Number(selectedBankLedger.bank.id);
-
-                        // Filter logic
-                        const filteredTxs = selectedBankLedger.transactions.filter((tx) => {
-                          // Type filter
-                          if (bankLedgerFilters.type && tx.type !== bankLedgerFilters.type) {
-                            return false;
-                          }
-
-                          // Date range filter
-                          if (bankLedgerFilters.startDate) {
-                            const txDateStr = new Date(tx.date).toISOString().split('T')[0];
-                            if (txDateStr < bankLedgerFilters.startDate) return false;
-                          }
-                          if (bankLedgerFilters.endDate) {
-                            const txDateStr = new Date(tx.date).toISOString().split('T')[0];
-                            if (txDateStr > bankLedgerFilters.endDate) return false;
-                          }
-
-                          // Search query
-                          if (bankLedgerFilters.search) {
-                            const q = bankLedgerFilters.search.trim().toLowerCase();
-                            const idMatch = `tx-${String(tx.id).padStart(6, '0')}`.toLowerCase().includes(q) || String(tx.id).includes(q);
-                            const companyMatch = (tx.company_name && tx.company_name.toLowerCase().includes(q)) || (tx.company_code && tx.company_code.toLowerCase().includes(q));
-                            const repMatch = (tx.rep_name && tx.rep_name.toLowerCase().includes(q)) || (tx.rep_code && tx.rep_code.toLowerCase().includes(q));
-                            const bankMatch = (tx.bank_name && tx.bank_name.toLowerCase().includes(q)) || (tx.to_bank_name && tx.to_bank_name.toLowerCase().includes(q));
-                            const notesMatch = tx.notes && tx.notes.toLowerCase().includes(q);
-                            if (!idMatch && !companyMatch && !repMatch && !bankMatch && !notesMatch) {
-                              return false;
-                            }
-                          }
-
-                          return true;
-                        });
+                        const filteredTxs = getFilteredBankLedgerTxs(selectedBankLedger);
 
                         if (filteredTxs.length === 0) {
                           return (
